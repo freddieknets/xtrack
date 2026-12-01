@@ -16,9 +16,10 @@ from .one_turn_map import (
 )
 from .symplectify import symplectify as make_symplectic
 from .linear import linear_normalise
-from .parametric_twiss import ParametricTwiss, extract_linear_family
+from .parametric_twiss import ParametricTwiss, extract_linear_family_6d
 from ..general import _print
 from ..line import Line, LineParticleRef, _preserve_track_flags
+from ..progress_indicator import progress
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -221,7 +222,13 @@ class LinearNormalForm:
         return self._linear_result.argument_scales.copy()
 
 
-    def twiss(self, line=None, at=None) -> ParametricTwiss:
+    def twiss(
+        self,
+        *,
+        line=None,
+        at=None,
+        with_progress=True
+    ) -> ParametricTwiss:
         if line is None:
             line = self._line
         if line is None or self.tracked_map is None:
@@ -236,11 +243,12 @@ class LinearNormalForm:
         initial_map = lidx.lift_to_6d(self.X << self.A, descriptor=desc_6d) + c0
         m = _create_map_from_initial_map(particle_ref, initial_map)
 
+        tt = line.get_table()
         if line.tracker is None:
             line.build_tracker()
 
         names = list(line.element_names)
-        end_name = '_parametric_twiss_end_point'
+        end_name = tt.name[-1]
         if not names:
             raise ValueError("Cannot transport through an empty line.")
         if end_name in names:
@@ -260,6 +268,7 @@ class LinearNormalForm:
         indices = {name: i for i, name in enumerate(names)}
         at_indices = sorted({indices[name] for name in at})
         at = [names[i] for i in at_indices]
+        s = tt.rows[names].s
 
         # Always retain the initial and final linear families.
         save_indices = set(at_indices) | {0, len(names) - 1}
@@ -274,10 +283,17 @@ class LinearNormalForm:
         with _preserve_track_flags(line):
             if self.method in ('4d', '5d', '56d'):
                 line.tracker.track_flags.XS_FLAG_KILL_CAVITY_KICK = True
-
-            for i, name in enumerate(names):
+            if with_progress:
+                _prog = progress(
+                    names,
+                    desc="Transporting map through lattice",
+                    total=len(names)
+                )
+            else:
+                _prog = names
+            for i, name in enumerate(_prog):
                 if i > 0:
-                    line.track(m, ele_start=i - 1, ele_stop=i)
+                    line.track(m, ele_start=i-1, ele_stop=i)
                 transported = m.to_map()
 
                 # Only numerical information is required for
@@ -298,20 +314,21 @@ class LinearNormalForm:
 
                 # Only extract the full parametric linear family
                 # at requested locations and both endpoints.
-                reduced = lidx.adapt_6d_map(
+                families[name] = extract_linear_family_6d(
                     transported,
-                    momentum_as_parameter=momentum_as_parameter
-                )
-                families[name] = extract_linear_family(
-                    reduced,
-                    rank=rank,
-                    momentum_index=lidx.momentum_index,
+                    lidx,
+                    descriptor=self.centred_map.descriptor,
+                    momentum_as_parameter=momentum_as_parameter,
                 )
                 phases.append(nominal_phase.copy())
 
         result = ParametricTwiss.from_families(
             families,
+            s=s,
             nominal_phases=np.stack(phases, axis=-1),
+            method=lidx.method,
+            beta0=float(m.beta0),
+            pzeta0=float(c0[5]),
         )
         result._full_turn_tunes = result.phase_advance[:, -1].copy()
         return result.select(at)

@@ -3,6 +3,8 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 
+from __future__ import annotations
+
 from madng_tpsa import TpsaMap, symplectic_unit_matrix
 
 

@@ -3,6 +3,8 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 
+from __future__ import annotations
+
 import numpy as np
 from warnings import warn
 from typing import Literal

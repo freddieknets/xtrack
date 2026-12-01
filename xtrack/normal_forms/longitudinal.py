@@ -3,8 +3,10 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Literal, TYPE_CHECKING
+from typing import Literal
 
 from madng_tpsa import Descriptor, symplectic_unit_matrix, TpsaMap
 
@@ -74,6 +76,7 @@ class MapLongitudinalIndices:
         momentum_as_parameter: bool = False
     ) -> Descriptor:
         param_names = descriptor.param_names
+        param_order = descriptor.param_order
         max_orders = tuple(descriptor.max_orders[i] for i in self._selector)
         max_orders += descriptor.max_orders[descriptor.num_vars:]
         if momentum_as_parameter:
@@ -86,10 +89,12 @@ class MapLongitudinalIndices:
                 )
             param_names += (param,)
             max_orders += (descriptor.max_orders[5],)
+            param_order = max(param_order, descriptor.max_orders[5])
         return Descriptor(
             var_names=self.var_names,
             order=descriptor.order,
             param_names=param_names,
+            param_order=param_order,
             max_orders=max_orders,
         )
 
