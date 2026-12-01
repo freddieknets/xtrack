@@ -3,7 +3,7 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 
-from xtrack.normal_forms import LinearNormalForm
+from xtrack.normal_form import LinearNormalForm
 
 from get_lhc_lattice import generate_lhc_without_params
 

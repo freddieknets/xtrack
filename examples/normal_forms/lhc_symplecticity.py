@@ -7,7 +7,7 @@ import time
 import matplotlib.pyplot as plt
 
 from madng_tpsa import TpsaMap
-from xtrack.tpsa import COORDS, ParticlesTpsa
+from xtrack.tpsa import ParticlesTpsa
 
 from get_lhc_lattice import generate_lhc_without_params
 
