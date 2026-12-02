@@ -8,9 +8,11 @@ from xtrack.normal_form.inspect import inspect_symplectic_defect, inspect_linear
 
 from get_lhc_lattice import generate_lhc_with_params
 
-env, descriptor = generate_lhc_with_params('trim')
+env, descriptor, tw0, tw4d = generate_lhc_with_params('trim', twiss=True)
 line = env.b1
 
+import time
+t0 = time.time()
 normal = LinearNormalForm.from_line(
     line,
     method='6d',
@@ -22,6 +24,7 @@ normal = LinearNormalForm.from_line(
     coordinate_scale=2.**-10,
     verbose=True,
 )
+print(f"Normal form calculated in {time.time() - t0:.2}s.")
 
 M = normal.M
 Mc = normal.centred_map
@@ -53,4 +56,4 @@ print(f"Argument scales: {normal.argument_scales}")
 inspect_symplectic_defect(normal.scaled_normalised_map, lidx)
 inspect_linear_family(normal.scaled_normalised_map, lidx)
 
-tw = normal.twiss()
+# tw = normal.twiss()

@@ -16,10 +16,12 @@ from .one_turn_map import (
 )
 from .symplectify import symplectify as make_symplectic
 from .linear import linear_normalise
-from .parametric_twiss import ParametricTwiss, extract_linear_family_6d
+from .parametric_twiss_table import (
+    ParametricTwissTable, differentiate_delta, fractional_tunes, optics_descriptor,
+    transport_families,
+)
 from ..general import _print
 from ..line import Line, LineParticleRef, _preserve_track_flags
-from ..progress_indicator import progress
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -156,8 +158,11 @@ class LinearNormalForm:
         return self._particle_ref
 
     @property
-    def tracked_map(self) -> Particles:
-        return self._one_turn_map_result.retracked_map or self._one_turn_map_result.tracked_map
+    def tracked_map(self) -> Particles | None:
+        if self._one_turn_map_result is None:
+            return None
+        result = self._one_turn_map_result
+        return result.retracked_map if result.retracked_map is not None else result.tracked_map
 
     @property
     def method(self) -> Method:
@@ -222,113 +227,141 @@ class LinearNormalForm:
         return self._linear_result.argument_scales.copy()
 
 
-    def twiss(
-        self,
-        *,
-        line=None,
-        at=None,
-        with_progress=True
-    ) -> ParametricTwiss:
+    @property
+    def fractional_tunes(self) -> TpsaTensor:
+        """One-turn eigenphases, without any further tracking.
+
+        The nominal values are in [0, 1). The integer tune is not encoded
+        in a one-turn map. Use twiss() or supply a numerical branch via
+        tunes_at_reference() to recover it.
+        """
+        return fractional_tunes(self.R_matrix)
+
+    @property
+    def tunes(self) -> TpsaTensor:
+        """Alias for fractional_tunes (no transport)."""
+        return self.fractional_tunes
+
+    def tunes_at_reference(self, nominal_tunes) -> TpsaTensor:
+        """Choose the integer branches nearest to known nominal full tunes."""
+        q = self.fractional_tunes
+        ref = np.asarray(nominal_tunes, dtype=float)
+        if ref.shape != q.shape:
+            raise ValueError(f'Expected {q.shape} nominal tunes, got {ref.shape}')
+        q.const_part = q.const_part + np.rint(ref-q.const_part)
+        return q
+
+    @property
+    def qx(self):
+        """Fractional horizontal tune, without transport."""
+        return self.fractional_tunes[0]
+
+    @property
+    def qy(self):
+        """Fractional vertical tune, without transport."""
+        return self.fractional_tunes[1]
+
+    @property
+    def qs(self):
+        """Positive synchrotron eigen-tune on the branch nearest zero."""
+        if self.method != '6d':
+            return 0.
+        q = self.fractional_tunes[2]
+        q.const_part -= np.rint(q.const_part)
+        return abs(q)
+
+    def chromaticity_order(self, order=1, *, beta0=None, pzeta0=None):
+        """Differentiate the tune family with respect to physical delta.
+
+        No transport is performed. A map-only normal form needs the physical
+        reference beta0 (and optionally the nonzero reference pzeta0).
+        """
+        d = self.R_matrix.descriptor
+        if self.method == '6d' or 'pzeta' not in d.var_names + d.param_names:
+            raise ValueError('Chromaticity requires an independent coasting momentum')
+        if beta0 is None:
+            if self.particle_ref is None:
+                raise ValueError('Supply beta0 for a map-only normal form')
+            beta0 = float(np.asarray(self.particle_ref.beta0).reshape(-1)[0])
+        if pzeta0 is None:
+            pzeta0 = (0. if self._one_turn_map_result is None else
+                      float(self._one_turn_map_result.reference_orbit[5]))
+        p = d.param('pzeta') if 'pzeta' in d.param_names else d.var('pzeta')
+        return differentiate_delta(self.fractional_tunes, p+pzeta0, beta0, order)
+
+    @property
+    def chromaticity(self):
+        return self.chromaticity_order(1)
+
+    @property
+    def chromaticity2(self):
+        return self.chromaticity_order(2)
+
+    @property
+    def dqx(self):
+        return self.chromaticity[0]
+
+    @property
+    def dqy(self):
+        return self.chromaticity[1]
+
+    @property
+    def ddqx(self):
+        return self.chromaticity2[0]
+
+    @property
+    def ddqy(self):
+        return self.chromaticity2[1]
+
+    def twiss(self, *, line=None, at=None, with_progress=True,
+              monitor_bytes=64*1024**2, compact=True) -> ParametricTwissTable:
+        """Transport the closed orbit and linear family, using coefficient monitors.
+
+        Optical columns are lazily calculated. Full tunes are unwrapped using
+        nominal phases at all element entrances, irrespective of `at`.
+        `monitor_bytes` bounds the approximate recording buffer for each batch,
+        not the storage needed by the resulting TPSA columns. With compact=True
+        (default) the optical series use a smaller descriptor without
+        oscillatory amplitudes; use compact=False for the map descriptor.
+        """
         if line is None:
             line = self._line
         if line is None or self.tracked_map is None:
-            raise ValueError("Twiss requires a tracked ParticlesTpsa reference")
+            raise ValueError('Twiss requires a tracked ParticlesTpsa reference')
         particle_ref = _resolve_particle_ref(line, self.particle_ref)
-
         lidx = self._longitudinal_indices
-        rank = lidx.rank
-        desc_6d = self.tracked_map.descriptor
-
         c0 = self._one_turn_map_result.reference_orbit
-        initial_map = lidx.lift_to_6d(self.X << self.A, descriptor=desc_6d) + c0
+        initial_map = lidx.lift_to_6d(self.X << self.A,
+                                     descriptor=self.tracked_map.descriptor) + c0
         m = _create_map_from_initial_map(particle_ref, initial_map)
 
-        tt = line.get_table()
         if line.tracker is None:
             line.build_tracker()
-
-        names = list(line.element_names)
-        end_name = tt.name[-1]
-        if not names:
-            raise ValueError("Cannot transport through an empty line.")
-        if end_name in names:
-            raise ValueError("Reserved endpoint name already in line.")
-        names.append(end_name)
-
-        if at is None:
-            at = names
-        elif isinstance(at, str):
-            at = [at]
-        else:
-            at = list(at)
-        if not at:
-            raise ValueError("No observation points requested.")
-
-        # Avoid repeated linear searches through the lattice.
+        tt = line.get_table()
+        names = list(line.element_names) + [tt.name[-1]]
+        if len(names) == 1:
+            raise ValueError('Cannot transport through an empty line')
+        if len(set(names)) != len(names):
+            raise ValueError('Parametric Twiss currently requires unique element names')
         indices = {name: i for i, name in enumerate(names)}
+        at = names if at is None else [at] if isinstance(at, str) else list(at)
+        if not at:
+            raise ValueError('No observation points requested')
         at_indices = sorted({indices[name] for name in at})
-        at = [names[i] for i in at_indices]
-        s = tt.rows[names].s
-
-        # Always retain the initial and final linear families.
-        save_indices = set(at_indices) | {0, len(names) - 1}
-
-        momentum_as_parameter = self.method == '4d' and 'pzeta' in self.A.descriptor.param_names
-
-        families = {}
-        phases = []
-        mode_indices = np.arange(0, rank, 2)
-        nominal_phase = np.zeros(rank // 2)
-        previous_projection = None
+        save_indices = set(at_indices) | {0, len(names)-1}
+        momentum_as_parameter = (self.method == '4d' and
+                                 'pzeta' in self.A.descriptor.param_names)
+        descriptor = self.centred_map.descriptor
+        if compact:
+            descriptor = optics_descriptor(descriptor, lidx.rank)
         with _preserve_track_flags(line):
             if self.method in ('4d', '5d', '56d'):
                 line.tracker.track_flags.XS_FLAG_KILL_CAVITY_KICK = True
-            if with_progress:
-                _prog = progress(
-                    names,
-                    desc="Transporting map through lattice",
-                    total=len(names)
-                )
-            else:
-                _prog = names
-            for i, name in enumerate(_prog):
-                if i > 0:
-                    line.track(m, ele_start=i-1, ele_stop=i)
-                transported = m.to_map()
-
-                # Only numerical information is required for
-                # unwrapping the phase at intermediate locations.
-                W0 = transported.evaluate_jacobian()
-                projection = (
-                    W0[mode_indices, mode_indices]
-                    + 1j * W0[mode_indices, mode_indices + 1]
-                )
-                if np.any(np.abs(projection) == 0.):
-                    raise ValueError(f"Mode projection vanishes at {name!r}.")
-                if previous_projection is not None:
-                    nominal_phase += np.angle(projection * previous_projection.conj())
-                previous_projection = projection
-
-                if i not in save_indices:
-                    continue
-
-                # Only extract the full parametric linear family
-                # at requested locations and both endpoints.
-                families[name] = extract_linear_family_6d(
-                    transported,
-                    lidx,
-                    descriptor=self.centred_map.descriptor,
-                    momentum_as_parameter=momentum_as_parameter,
-                )
-                phases.append(nominal_phase.copy())
-
-        result = ParametricTwiss.from_families(
-            families,
-            s=s,
-            nominal_phases=np.stack(phases, axis=-1),
-            method=lidx.method,
-            beta0=float(m.beta0),
-            pzeta0=float(c0[5]),
-        )
-        result._full_turn_tunes = result.phase_advance[:, -1].copy()
-        return result.select(at)
+            families, phases, betas = transport_families(
+                line, m, names, save_indices, lidx, descriptor,
+                momentum_as_parameter=momentum_as_parameter,
+                with_progress=with_progress, monitor_bytes=monitor_bytes)
+        return ParametricTwissTable.from_families(
+            names, tt.rows[names].s, families, phases, betas,
+            at_indices=at_indices, method=self.method,
+            tunes=self.fractional_tunes, pzeta0=c0[5])

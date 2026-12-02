@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 
 from madng_tpsa import Descriptor, TpsaMap, symplectic_unit_matrix
-from xtrack.normal_forms import LinearNormalForm, MapLongitudinalIndices
-from xtrack.normal_forms.linear import HomologicalSolver, rescale_map, _jacobian_family
-from xtrack.normal_forms.inspect import max_coefficient
+from xtrack.normal_form import LinearNormalForm, MapLongitudinalIndices
+from xtrack.normal_form.linear import HomologicalSolver, rescale_map, _jacobian_family
+from xtrack.normal_form.inspect import max_coefficient
 
 
 @pytest.mark.parametrize('method', ['4d', '5d', '56d', '6d'])
@@ -62,7 +62,7 @@ def test_hamiltonian_projection_guard():
 
 
 def test_automatic_parameter_scaling():
-    from xtrack.normal_forms.linear import infer_parameter_scales
+    from xtrack.normal_form.linear import infer_parameter_scales
     from madng_tpsa import TpsaTensor
     d = Descriptor(var_names=['x', 'px', 'y', 'py'], order=4,
                    param_names=['k', 'h'], param_order=3)

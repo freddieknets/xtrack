@@ -31,7 +31,7 @@ def generate_lhc_without_params(ORDER=6):
     return env, descriptor
 
 
-def generate_lhc_with_params(param_type, ORDER=6):
+def generate_lhc_with_params(param_type, ORDER=6, twiss=False):
     match param_type:
         case 'trim':
             param_names = ['dkqt.12r1']
@@ -51,6 +51,9 @@ def generate_lhc_with_params(param_type, ORDER=6):
     env, _ = generate_lhc_without_params()
     descriptor = Descriptor(var_names=COORDS, order=ORDER, param_names=param_names, param_order=PARAM_ORDER)
 
+    tw = env.b1.twiss() if twiss else None
+    tw4d = env.b1.twiss4d() if twiss else None
+
     match param_type:
         case 'trim':
             # Adjust one specific trim quadrupole
@@ -59,7 +62,8 @@ def generate_lhc_with_params(param_type, ORDER=6):
             env.vars['dkqt.12r1'] = descriptor.param('dkqt.12r1')  # Promote the variable to a TPSA parameter
 
         case 'tune':
-            tw = env.b1.twiss()
+            if not twiss:
+                tw = env.b1.twiss()
             env.vars['dqx.b1_op'] = descriptor.param('qx', tw.qx) - tw.qx  # parameter with constant part equal to current expected value
             env.vars['dqy.b1_op'] = descriptor.param('qy', tw.qy) - tw.qy
 
@@ -78,4 +82,4 @@ def generate_lhc_with_params(param_type, ORDER=6):
             env.vars['dkod.a12b1'] = descriptor.param('dkod.a12b1', 0.0)
             env.vars['kod.a12b1'] += env.vars['dkod.a12b1']
 
-    return env, descriptor
+    return env, descriptor, tw, tw4d

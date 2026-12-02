@@ -127,9 +127,9 @@ def get_one_turn_map(
     # transverse coordinates and energy (allowing zeta to slip), while we mean a
     # transverse map with conserved momentum variable. Hence, even for _lidx.method='5d'
     # we should use find_closed_orbit(method='4d').
+    if line.tracker is None:
+        line.build_tracker()
     if co_ref is None:
-        if line.tracker is None:
-            line.build_tracker()
         try:
             co_ref = line.find_closed_orbit(
                 particle_ref=particle_ref,
@@ -185,19 +185,32 @@ def get_one_turn_map(
 
         retracked_map = None
         if retrack_around_parametric_co:
-            # Track again
+            # The retracked map is M0 composed with the *old* translation.
+            # Its input is already centred: treating it as M0 would apply
+            # that translation twice and lose the parametric closed orbit.
+            old_backward = backward
             retracked_map = _create_map_from_initial_map(co_ref, forward + c0)
             line.track(retracked_map)
-            m = retracked_map.to_map() - c0
-            # Solve parameter-dependent closed orbit again
-            ck = _get_parameter_orbit(m, _lidx, momentum_as_parameter=momentum_as_parameter)
+            retracked = retracked_map.to_map() - c0
+            centred = old_backward << retracked
+            correction = _get_parameter_orbit(
+                centred, _lidx, momentum_as_parameter=momentum_as_parameter)
+            ck = ck + correction
             forward, backward = _get_orbit_translation(ck, _lidx)
             orbit = ck.copy()
             orbit.const_part = c0
+            # Recover the public map in the original nominal input chart.
+            m = retracked << old_backward
 
     # Centre!
     # -------
-    centred_map = backward << (m << forward)
+    if retracked_map is None:
+        centred_map = backward << (m << forward)
+    else:
+        # Prefer the directly retracked representation to a needless
+        # round trip through the nominal chart. In 56D the old inverse also
+        # contains the canonical longitudinal correction.
+        centred_map = backward << (retracked << (old_backward << forward))
 
     # Mc6 = backward << (m << forward)
     # options = dict(momentum_as_parameter=True)

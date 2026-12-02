@@ -5,8 +5,8 @@ from madng_tpsa import Descriptor, TpsaMap
 
 from xtrack.tpsa import COORDS
 from xtrack.linear_normal_form import healy_symplectify
-from xtrack.normal_forms import MapLongitudinalIndices, symplectify
-from xtrack.normal_forms.symplectify import nominal_symplecticity_error, domain_symplecticity_error
+from xtrack.normal_form import MapLongitudinalIndices, symplectify
+from xtrack.normal_form.symplectify import nominal_symplecticity_error, domain_symplecticity_error
 
 
 def max_coefficient(tensor):
