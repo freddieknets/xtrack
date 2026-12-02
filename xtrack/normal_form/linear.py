@@ -190,8 +190,16 @@ def linear_normalise(
     R = rescale_arguments(R, parameter_scales, inverse=True)
     ac, aci, Ainv = _linear_coordinate_maps(A, _lidx)
     return LinearNormalisation(
-        _lidx.method, A, Ainv, R, ac, aci, normalised,
-        corrected, normalised_scaled, scales,
+        method=_lidx.method,
+        normalising_matrix=A,
+        inverse_normalising_matrix=Ainv,
+        normalised_matrix=R,
+        normalising_map=ac,
+        inverse_normalising_map=aci,
+        normalised_map=normalised,
+        symplectified_map=corrected,
+        scaled_normalised_map=normalised_scaled,
+        argument_scales=scales
     )
 
 

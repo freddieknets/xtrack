@@ -17,6 +17,7 @@ from .one_turn_map import (
 from .symplectify import symplectify as make_symplectic
 from .linear import linear_normalise
 from .parametric_twiss import ParametricTwiss, extract_linear_family_6d
+from .factorisation import DragtFinnFactorisation
 from ..general import _print
 from ..line import Line, LineParticleRef, _preserve_track_flags
 from ..progress_indicator import progress
@@ -221,6 +222,14 @@ class LinearNormalForm:
         """Original argument = scale * numerical argument."""
         return self._linear_result.argument_scales.copy()
 
+
+    def factorisation(self, *, atol=1e-12, rtol=1e-9):
+        """Factor the full map in scaled, real normalised coordinates.
+
+        The returned generators and reconstructed map use the internal scales
+        given by ``argument_scales``. No additional tracking is performed.
+        """
+        return DragtFinnFactorisation.from_map(self.scaled_normalised_map, atol=atol, rtol=rtol)
 
     def twiss(
         self,

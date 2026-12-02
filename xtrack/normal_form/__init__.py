@@ -9,3 +9,4 @@ from .one_turn_map import get_one_turn_map
 from .symplectify import symplectify
 from .linear import linear_normalise
 from .linear_normal_form import LinearNormalForm
+from .factorisation import DragtFinnFactorisation
