@@ -9,16 +9,18 @@ from typing import Literal, TYPE_CHECKING
 
 import numpy as np
 
-from madng_tpsa import ComplexTpsa, TpsaMap, TpsaVectorField
+from madng_tpsa import ComplexTpsa, Descriptor, TpsaMap, TpsaVectorField
 
 from .longitudinal import MapLongitudinalIndices
 
 if TYPE_CHECKING:
-    from madng_tpsa import Descriptor, Tpsa
+    from madng_tpsa import Tpsa
     from .longitudinal import Method
 
 
 Basis = Literal['real', 'phasor']
+PHASOR_NAMES = ('hx_plus', 'hx_minus', 'hy_plus', 'hy_minus', 'hs_plus', 'hs_minus')
+_REAL_NAMES = ('x', 'px', 'y', 'py', 'zeta', 'pzeta')
 
 
 def _oscillatory_rank(num_vars: int, method: Method | None) -> int:
@@ -72,14 +74,63 @@ def _mix_pairs(components, rank, *, to_phasor):
     return result
 
 
-def phasor_maps(descriptor: Descriptor, *, method: Method | None = None):
-    """Return TPSA maps (C, Cinv) on the supplied descriptor.
+def _relabel_descriptor(descriptor, names):
+    # The monomial structure is unchanged. Share the native descriptor while
+    # using a distinct, interned Python descriptor with the new labels.
+    return Descriptor.from_ptr(descriptor.ptr, var_names=names,
+                               param_names=descriptor.param_names)
 
-    The descriptor and its labels are deliberately retained: paired names
-    denote (h+, h-) when interpreting the phasor representation. Parameters
-    are identity substitutions. Individual exponent caps on oscillatory
-    variables must allow the full descriptor order: otherwise mixing q and
-    p can discard terms, making the change of basis irreversible.
+
+def phasor_descriptor(descriptor: Descriptor, *, method: Method | None = None) -> Descriptor:
+    """Return the descriptor of the phasor basis (ordered x, y, s modes).
+
+    Parameters, nonoscillatory variables, and all order limits are unchanged.
+    The first oscillatory pair is named hx_plus/hx_minus even for a generic
+    two-variable descriptor. The source must have no reserved phasor labels.
+    """
+    rank = _oscillatory_rank(descriptor.num_vars, method)
+    if set(descriptor.var_names) & set(PHASOR_NAMES):
+        raise ValueError('Expected real variable names, not reserved phasor labels.')
+    names = PHASOR_NAMES[:rank] + descriptor.var_names[rank:]
+    return _relabel_descriptor(descriptor, names)
+
+
+def real_descriptor(descriptor: Descriptor, *, method: Method | None = None,
+                    real_names: tuple[str, ...] | None = None) -> Descriptor:
+    """Return the real descriptor associated with a phasor descriptor.
+
+    By default restore Xtrack's canonical coordinate names. For an original
+    descriptor with custom coordinate labels, pass its full var_names tuple
+    as real_names. The untransformed coordinates cannot be renamed.
+    """
+    rank = _oscillatory_rank(descriptor.num_vars, method)
+    if descriptor.var_names[:rank] != PHASOR_NAMES[:rank]:
+        raise ValueError('Expected phasor variable names in canonical mode order.')
+    tail = descriptor.var_names[rank:]
+    if real_names is None:
+        names = _REAL_NAMES[:rank] + tail
+    else:
+        names = tuple(real_names)
+        if len(names) != descriptor.num_vars or names[rank:] != tail:
+            raise ValueError('real_names must preserve the untransformed coordinates.')
+    if set(names) & set(PHASOR_NAMES):
+        raise ValueError('Real variable names cannot use reserved phasor labels.')
+    return _relabel_descriptor(descriptor, names)
+
+
+def _relabel(series, descriptor):
+    names = dict(zip(series.descriptor.var_names, descriptor.var_names, strict=True))
+    return series.change_descriptor(descriptor, var_name_map=names)
+
+
+def _phasor_maps(descriptor: Descriptor, *, method: Method | None = None):
+    """Internal substitution maps (C, Cinv), with a single set of labels.
+
+    These are not public maps between differently labelled bases: TpsaMap
+    currently has one descriptor for both its inputs and outputs. The actual
+    basis-conversion functions relabel explicitly at their boundaries.
+    Individual oscillatory exponent caps must allow the full descriptor
+    order, otherwise mixing q and p can discard terms.
     """
     rank = _oscillatory_rank(descriptor.num_vars, method)
     if descriptor.order < 1:
@@ -101,7 +152,7 @@ def _real_component(component, *, atol, rtol):
 
 
 def _transform_vector(vector, *, method, to_phasor):
-    C, Cinv = phasor_maps(vector.descriptor, method=method)
+    C, Cinv = _phasor_maps(vector.descriptor, method=method)
     rank = _oscillatory_rank(vector.num_vars, method)
     # Both maps and vector fields transform by output multiplication and
     # input substitution. Use just one native composition, not two.
@@ -113,39 +164,56 @@ def _transform_vector(vector, *, method, to_phasor):
 
 
 def map_to_phasor(m: TpsaMap, *, method: Method | None = None) -> TpsaMap:
-    """Return Cinv o m o C, with the original descriptor and order."""
-    return TpsaMap(_transform_vector(m, method=method, to_phasor=True))
+    """Return Cinv o m o C on a separately labelled phasor descriptor."""
+    target = phasor_descriptor(m.descriptor, method=method)
+    result = TpsaMap(_transform_vector(m, method=method, to_phasor=True))
+    return _relabel(result, target)
 
 
 def map_to_real(m: TpsaMap, *, method: Method | None = None,
+                real_names: tuple[str, ...] | None = None,
                 atol: float = 1e-12, rtol: float = 1e-10) -> TpsaMap:
-    """Return C o m o Cinv as a real map; reject non-real coefficients."""
+    """Return C o m o Cinv on a real descriptor; reject non-real coefficients.
+
+    Pass real_names to restore nonstandard original coordinate labels.
+    """
+    target = real_descriptor(m.descriptor, method=method, real_names=real_names)
     components = _transform_vector(m, method=method, to_phasor=False)
-    return TpsaMap([_real_component(f, atol=atol, rtol=rtol) for f in components])
+    result = TpsaMap([_real_component(f, atol=atol, rtol=rtol) for f in components])
+    return _relabel(result, target)
 
 
 def generator_to_phasor(generator: Tpsa | ComplexTpsa, *,
                         method: Method | None = None) -> ComplexTpsa:
-    """Return the scalar pullback f o C, with no Poisson scaling factor."""
-    C, _ = phasor_maps(generator.descriptor, method=method)
-    return C.pullback(generator).truncate(generator.truncation_order)
+    """Return f o C on a phasor descriptor, with no Poisson scaling factor."""
+    target = phasor_descriptor(generator.descriptor, method=method)
+    C, _ = _phasor_maps(generator.descriptor, method=method)
+    result = C.pullback(generator).truncate(generator.truncation_order)
+    return _relabel(result, target)
 
 
 def generator_to_real(generator: Tpsa | ComplexTpsa, *, method: Method | None = None,
+                      real_names: tuple[str, ...] | None = None,
                       atol: float = 1e-12, rtol: float = 1e-10) -> Tpsa:
-    """Return f o Cinv as a real scalar; reject non-real coefficients."""
-    _, Cinv = phasor_maps(generator.descriptor, method=method)
+    """Return f o Cinv on a real descriptor; reject non-real coefficients."""
+    target = real_descriptor(generator.descriptor, method=method, real_names=real_names)
+    _, Cinv = _phasor_maps(generator.descriptor, method=method)
     result = Cinv.pullback(generator).truncate(generator.truncation_order)
-    return _real_component(result, atol=atol, rtol=rtol)
+    return _relabel(_real_component(result, atol=atol, rtol=rtol), target)
 
 
 def field_to_phasor(field: TpsaVectorField, *, method: Method | None = None) -> TpsaVectorField:
-    """Return Cinv (V o C), the vector field in phasor coordinates."""
-    return TpsaVectorField(_transform_vector(field, method=method, to_phasor=True))
+    """Return Cinv (V o C), on a separately labelled phasor descriptor."""
+    target = phasor_descriptor(field.descriptor, method=method)
+    result = TpsaVectorField(_transform_vector(field, method=method, to_phasor=True))
+    return _relabel(result, target)
 
 
 def field_to_real(field: TpsaVectorField, *, method: Method | None = None,
+                  real_names: tuple[str, ...] | None = None,
                   atol: float = 1e-12, rtol: float = 1e-10) -> TpsaVectorField:
-    """Return C (V o Cinv) as a real field; reject non-real coefficients."""
+    """Return C (V o Cinv) on a real descriptor; reject non-real coefficients."""
+    target = real_descriptor(field.descriptor, method=method, real_names=real_names)
     components = _transform_vector(field, method=method, to_phasor=False)
-    return TpsaVectorField([_real_component(f, atol=atol, rtol=rtol) for f in components])
+    result = TpsaVectorField([_real_component(f, atol=atol, rtol=rtol) for f in components])
+    return _relabel(result, target)

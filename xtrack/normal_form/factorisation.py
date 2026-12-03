@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
@@ -107,7 +107,7 @@ class DragtFinnFactorisation:
     as a coefficient for grading, and both affine maps retain their zeta
     completion. The translation also contains the amplitude-independent slip.
 
-    In either grading, fields have the input descriptor and scalar generators
+    In either grading, fields have the input order and scalar generators
     use an order-N+1 descriptor with the original parameter-order limits.
     Changing grading does not increase the information in the input TPSA.
 
@@ -127,6 +127,7 @@ class DragtFinnFactorisation:
     grading: Grading = 'total'
     method: Method | None = None
     basis: Basis = 'real'
+    _real_var_names: tuple[str, ...] | None = field(default=None, repr=False)
 
     @property
     def projection_errors_basis(self) -> Literal['real']:
@@ -264,8 +265,10 @@ class DragtFinnFactorisation:
     def to_phasor(self) -> DragtFinnFactorisation:
         """Express all factors in Forest/MAD-NG phasor coordinates.
 
-        Preserve the grading, descriptor (including the extended scalar
-        order), method and original real-basis projection diagnostics. The
+        Preserve the grading, order limits (including the extended scalar
+        order), method and original real-basis projection diagnostics. All
+        factors use phasor labels; retain the original real names for the
+        inverse conversion, including nonstandard canonical names. The
         affine family is transformed as-is: it is diagonal on oscillatory
         pairs only if it was already rotational in the real basis.
         Return self when already in the requested basis.
@@ -285,6 +288,7 @@ class DragtFinnFactorisation:
             }),
             residual=map_to_phasor(self.residual, method=method),
             basis='phasor',
+            _real_var_names=self.linear_map.descriptor.var_names,
         )
 
     def to_real(self, *, atol: float = 1e-12, rtol: float = 1e-10) -> DragtFinnFactorisation:
@@ -297,7 +301,7 @@ class DragtFinnFactorisation:
         """
         if self.basis == 'real':
             return self
-        kwargs = dict(method=self.method, atol=atol, rtol=rtol)
+        kwargs = dict(method=self.method, real_names=self._real_var_names, atol=atol, rtol=rtol)
         return replace(
             self,
             linear_map=map_to_real(self.linear_map, **kwargs),
@@ -310,6 +314,7 @@ class DragtFinnFactorisation:
             }),
             residual=map_to_real(self.residual, **kwargs),
             basis='real',
+            _real_var_names=None,
         )
 
     def reconstruct(self) -> TpsaMap:
