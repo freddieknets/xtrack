@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from madng_tpsa import Descriptor, TpsaMap, TpsaVectorField, symplectic_unit_matrix
+from madng_tpsa import TpsaMap, TpsaVectorField, symplectic_unit_matrix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -41,7 +41,8 @@ class DragtFinnFactorisation:
     The stored fields use the input descriptor. Scalar generators use an
     order-N+1 descriptor, with the original parameter-order limits. A knob-
     dependent linear optical term can occur in a higher total-degree factor.
-    The nominal affine part is extracted from the actual input map.
+    The extracted affine part is the constant and combined-degree-one part
+    of the input map (including parameter-linear translations, if present).
     """
 
     linear_map: TpsaMap
@@ -95,39 +96,29 @@ class DragtFinnFactorisation:
         _check_residual((remainder - identity).truncate(1), identity.truncate(1),
                         atol=atol, rtol=rtol, label='Affine removal')
 
-        # Only the scalar Hamiltonians need one more order. In particular, do
-        # not retrack or carry an order-N+1 map through every Lie exponential.
-        gd = Descriptor(var_names=d.var_names, order=order + 1,
-                        param_names=d.param_names, param_order=d.param_order,
-                        max_orders=(order + 1,) * d.num_vars + d.max_orders[d.num_vars:])
         generators = {}
         fields = {}
         errors = {}
         for n in range(2, order + 1):
             j = n + 1
-            raw = TpsaVectorField((remainder - identity).homogeneous(n).components)
+            # The identity has no homogeneous terms of degree >= 2.
+            raw = TpsaVectorField(remainder.homogeneous(n).components)
+            generator = raw.to_generator(extend_order=True, validate=False)
+            generators[j] = generator
             if raw.norm() == 0.:
-                generators[j] = gd.zero()
                 fields[j] = raw
                 errors[j] = 0.
                 continue
 
-            # fld2vec requires space for the degree-raised scalar. change_descriptor
-            # preserves the individual allocation order; adding zero allocates
-            # full order in the current wrapper, including in its native inputs.
-            lifted = raw.change_descriptor(gd) + 0.
-            generator = lifted.to_generator(validate=False)
-            rebuilt = TpsaVectorField.from_generator(generator)
-            errors[j] = _check_residual(rebuilt - lifted, lifted, atol=atol, rtol=rtol,
+            # Only the generator recovery needs the extended descriptor.
+            # The Hamiltonian projection and all Lie maps are of order N.
+            field = TpsaVectorField.from_generator(generator).change_descriptor(d)
+            errors[j] = _check_residual(field - raw, raw, atol=atol, rtol=rtol,
                                         label=f'Non-Hamiltonian field at map degree {n}')
-            # Use the Hamiltonian projection, not the possibly non-Hamiltonian
-            # input field, in all the Lie exponentials.
-            field = rebuilt.change_descriptor(d, truncate=False)
-            generators[j] = generator
             fields[j] = field
             # exp_fgrad acts on the coordinate functions: right composition.
             remainder = remainder.exp_fgrad(-field)
-            _check_residual((remainder - identity).homogeneous(n), raw,
+            _check_residual(remainder.homogeneous(n), raw,
                             atol=atol, rtol=rtol, label=f'Factor removal at map degree {n}')
 
         residual = remainder - identity

@@ -31,7 +31,7 @@ def generate_lhc_without_params(ORDER=6):
     return env, descriptor
 
 
-def generate_lhc_with_params(param_type, ORDER=6):
+def generate_lhc_with_params(param_type, ORDER=6, *, param_order=None):
     match param_type:
         case 'trim':
             param_names = ['dkqt.12r1']
@@ -45,37 +45,41 @@ def generate_lhc_with_params(param_type, ORDER=6):
         case 'oct':
             param_names = ['dkod.a12b1', 'i_mo']
             PARAM_ORDER = 2
+        case 'all':
+            param_names = ['dkqt.12r1', 'chrom_x', 'chrom_y', 'dkod.a12b1', 'i_mo']
+            PARAM_ORDER = 2
         case _:
-            raise ValueError("Choose `param_type` from ['trim', 'tune', 'chrom', 'oct']")
+            raise ValueError("Choose `param_type` from ['trim', 'tune', 'chrom', 'oct', 'all']")
+    if param_order is not None:
+        PARAM_ORDER = param_order
 
     env, _ = generate_lhc_without_params()
     descriptor = Descriptor(var_names=COORDS, order=ORDER, param_names=param_names, param_order=PARAM_ORDER)
 
-    match param_type:
-        case 'trim':
-            # Adjust one specific trim quadrupole
-            env['dkqt.12r1'] = 0
-            env.ref['mqt.12r1.b1'].k1 += env.ref['dkqt.12r1']
-            env.vars['dkqt.12r1'] = descriptor.param('dkqt.12r1')  # Promote the variable to a TPSA parameter
+    if param_type in ('trim', 'all'):
+        # Adjust one specific trim quadrupole
+        env['dkqt.12r1'] = 0
+        env.ref['mqt.12r1.b1'].k1 += env.ref['dkqt.12r1']
+        env.vars['dkqt.12r1'] = descriptor.param('dkqt.12r1')  # Promote the variable to a TPSA parameter
 
-        case 'tune':
-            tw = env.b1.twiss()
-            env.vars['dqx.b1_op'] = descriptor.param('qx', tw.qx) - tw.qx  # parameter with constant part equal to current expected value
-            env.vars['dqy.b1_op'] = descriptor.param('qy', tw.qy) - tw.qy
+    if param_type == 'tune':
+        tw = env.b1.twiss()
+        env.vars['dqx.b1_op'] = descriptor.param('qx', tw.qx) - tw.qx  # parameter with constant part equal to current expected value
+        env.vars['dqy.b1_op'] = descriptor.param('qy', tw.qy) - tw.qy
 
-        case 'chrom':
-            env.vars['dqpx.b1_op'] = descriptor.param('chrom_x', env['dqpx.b1_op'])  # parameter with constant part equal to current knob value
-            env.vars['dqpy.b1_op'] = descriptor.param('chrom_y', env['dqpy.b1_op'])
+    if param_type in ('chrom', 'all'):
+        env.vars['dqpx.b1_op'] = descriptor.param('chrom_x', env['dqpx.b1_op'])  # parameter with constant part equal to current knob value
+        env.vars['dqpy.b1_op'] = descriptor.param('chrom_y', env['dqpy.b1_op'])
 
-        case 'oct':
-            brho = env['p0c'] / sc.c
-            for beam in [1, 2]:
-                env.vars[f'i_oct_b{beam}'] = descriptor.param('i_mo')
-                env.vars[f'i_mo.b{beam}']  = env.vars[f'i_oct_b{beam}']
-                for i in range(1,9):
-                    env.vars[f'kof.a{i}{i%8+1}b{beam}'] = env.ref['kmax_mo'] * env.ref[f'i_mo.b{beam}'] / env.ref['imax_mo'] / brho
-                    env.vars[f'kod.a{i}{i%8+1}b{beam}'] = env.ref['kmax_mo'] * env.ref[f'i_mo.b{beam}'] / env.ref['imax_mo'] / brho
-            env.vars['dkod.a12b1'] = descriptor.param('dkod.a12b1', 0.0)
-            env.vars['kod.a12b1'] += env.vars['dkod.a12b1']
+    if param_type in ('oct', 'all'):
+        brho = env['p0c'] / sc.c
+        for beam in [1, 2]:
+            env.vars[f'i_oct_b{beam}'] = descriptor.param('i_mo')
+            env.vars[f'i_mo.b{beam}']  = env.vars[f'i_oct_b{beam}']
+            for i in range(1,9):
+                env.vars[f'kof.a{i}{i%8+1}b{beam}'] = env.ref['kmax_mo'] * env.ref[f'i_mo.b{beam}'] / env.ref['imax_mo'] / brho
+                env.vars[f'kod.a{i}{i%8+1}b{beam}'] = env.ref['kmax_mo'] * env.ref[f'i_mo.b{beam}'] / env.ref['imax_mo'] / brho
+        env.vars['dkod.a12b1'] = descriptor.param('dkod.a12b1', 0.0)
+        env.vars['kod.a12b1'] += env.vars['dkod.a12b1']
 
     return env, descriptor
