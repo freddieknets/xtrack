@@ -35,6 +35,7 @@ class LinearNormalisation:
     symplectified_map: TpsaMap              # Corrected map in physical coordinates
     scaled_normalised_map: TpsaMap          # Map in the internal numerical basis
     argument_scales: dict[str, float]       # Physical argument = scale * internal argument
+    max_parameter_degree: int               # Highest solved combined parameter degree
 
 
 def linear_normalise(
@@ -199,7 +200,8 @@ def linear_normalise(
         normalised_map=normalised,
         symplectified_map=corrected,
         scaled_normalised_map=normalised_scaled,
-        argument_scales=scales
+        argument_scales=scales,
+        max_parameter_degree=degree_limit,
     )
 
 

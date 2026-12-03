@@ -15,9 +15,9 @@ from .one_turn_map import (
     get_one_turn_map, OneTurnMap, _create_map_from_initial_map, _resolve_particle_ref
 )
 from .symplectify import symplectify as make_symplectic
-from .linear import linear_normalise
+from .linear import linear_normalise, _jacobian_family, rescale_arguments
 from .parametric_twiss import ParametricTwiss, extract_linear_family_6d
-from .factorisation import DragtFinnFactorisation
+from .factorisation import DragtFinnFactorisation, Grading
 from ..general import _print
 from ..line import Line, LineParticleRef, _preserve_track_flags
 from ..progress_indicator import progress
@@ -222,14 +222,40 @@ class LinearNormalForm:
         """Original argument = scale * numerical argument."""
         return self._linear_result.argument_scales.copy()
 
+    @property
+    def max_parameter_degree(self) -> int:
+        """Highest parameter degree solved by the linear normalisation."""
+        return self._linear_result.max_parameter_degree
 
-    def factorisation(self, *, atol=1e-12, rtol=1e-9):
+    def factorisation(self, *, grading: Grading = 'phase_space', atol=1e-12, rtol=1e-9):
         """Factor the full map in scaled, real normalised coordinates.
+
+        By default retain the full parametric linear family, using transverse
+        phase-space grading for 56D. With grading='total', use the previous
+        combined-degree convention. The factorisation uses the actual map,
+        not just R_matrix: if the linear normalisation was stopped early,
+        unsolved parameter orders are retained in the linear factor.
 
         The returned generators and reconstructed map use the internal scales
         given by ``argument_scales``. No additional tracking is performed.
         """
-        return DragtFinnFactorisation.from_map(self.scaled_normalised_map, atol=atol, rtol=rtol)
+        result = DragtFinnFactorisation.from_map(
+            self.scaled_normalised_map, grading=grading, method=self.method,
+            atol=atol, rtol=rtol,
+        )
+        if grading == 'phase_space':
+            # The normalising coordinates use a common scale for all oscillatory
+            # variables; only the arguments of the rotation family need scaling.
+            lidx = self._longitudinal_indices
+            rk = lidx.rank
+            degree = self.max_parameter_degree
+            actual = _jacobian_family(result.linear_map, lidx)[:rk, :rk].truncate(degree)
+            expected = rescale_arguments(self.R_matrix, self.argument_scales).truncate(degree)
+            if not actual.is_close(expected, atol=atol + rtol, rtol=0.):
+                raise ValueError('Extracted affine family disagrees with R_matrix through '
+                                 f'solved parameter degree {degree}: '
+                                 f'coefficient norm {(actual - expected).norm():.6e}')
+        return result
 
     def twiss(
         self,
