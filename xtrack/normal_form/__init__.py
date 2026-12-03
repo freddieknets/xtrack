@@ -10,3 +10,4 @@ from .symplectify import symplectify
 from .linear import linear_normalise
 from .linear_normal_form import LinearNormalForm
 from .factorisation import DragtFinnFactorisation
+from .nonlinear_normal_form import NonlinearNormalForm

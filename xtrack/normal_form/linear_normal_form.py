@@ -257,6 +257,21 @@ class LinearNormalForm:
                                  f'coefficient norm {(actual - expected).norm():.6e}')
         return result
 
+    def nonlinear_normal_form(self, *, resonance_tol=1e-10, atol=1e-12, rtol=1e-9):
+        """Compute the non-linear normal form in scaled phasor coordinates.
+
+        Retain the full parametric rotation, and keep harmonics whose
+        nominal homological divisor is within resonance_tol. The result
+        reconstructs the projected factorisation of scaled_normalised_map.
+        No further tracking is performed.
+        """
+        from .nonlinear_normal_form import NonlinearNormalForm
+
+        return NonlinearNormalForm.from_factorisation(
+            self.factorisation(grading='phase_space', atol=atol, rtol=rtol),
+            resonance_tol=resonance_tol, atol=atol, rtol=rtol,
+        )
+
     def twiss(
         self,
         *,
