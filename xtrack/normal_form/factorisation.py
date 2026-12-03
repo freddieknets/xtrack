@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
@@ -14,6 +14,10 @@ import numpy as np
 from madng_tpsa import TpsaMap, TpsaVectorField, symplectic_unit_matrix
 
 from .longitudinal import MapLongitudinalIndices
+from .phasor import (
+    Basis, field_to_phasor, field_to_real, generator_to_phasor, generator_to_real,
+    map_to_phasor, map_to_real, phasor_pair_factors,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -83,7 +87,7 @@ def _split_coasting_affine(m, identity):
 
 @dataclass(frozen=True, slots=True, eq=False)
 class DragtFinnFactorisation:
-    """Dragt--Finn factorisation of a real canonical coordinate map.
+    """Dragt--Finn factors in real canonical or complex phasor coordinates.
 
     If E_j = I.exp_fgrad(fields[j]), the ordinary coordinate-map convention is
 
@@ -106,6 +110,12 @@ class DragtFinnFactorisation:
     In either grading, fields have the input descriptor and scalar generators
     use an order-N+1 descriptor with the original parameter-order limits.
     Changing grading does not increase the information in the input TPSA.
+
+    from_map() computes the factorisation in real coordinates. to_phasor()
+    and to_real() transform all factors (including the residual) without
+    refactorising. The projection_errors always measure the coefficient
+    norms of the original real-basis Hamiltonian projections, not errors
+    recomputed in the current basis. See projection_errors_basis.
     """
 
     linear_map: TpsaMap
@@ -116,10 +126,24 @@ class DragtFinnFactorisation:
     projection_errors: Mapping[int, float]
     grading: Grading = 'total'
     method: Method | None = None
+    basis: Basis = 'real'
+
+    @property
+    def projection_errors_basis(self) -> Literal['real']:
+        """Coordinate basis in which the original projection errors were measured."""
+        return 'real'
+
+    @property
+    def pair_factors(self) -> tuple[complex | float, ...]:
+        """Poisson pair factors for scalar operations in the current basis."""
+        num_vars = self.linear_map.num_vars
+        if self.basis == 'real':
+            return (1.,) * (num_vars // 2)
+        return phasor_pair_factors(num_vars, method=self.method)
 
     @property
     def offset(self) -> np.ndarray:
-        """Nominal numerical offset (use translation for the full dependence)."""
+        """Nominal offset in the current basis (use translation for full dependence)."""
         offset = self.translation.const_part
         offset.setflags(write=False)
         return offset
@@ -237,8 +261,59 @@ class DragtFinnFactorisation:
         return cls(linear_map, translation, MappingProxyType(generators), MappingProxyType(fields),
                    residual, MappingProxyType(errors), grading=grading, method=method)
 
+    def to_phasor(self) -> DragtFinnFactorisation:
+        """Express all factors in Forest/MAD-NG phasor coordinates.
+
+        Preserve the grading, descriptor (including the extended scalar
+        order), method and original real-basis projection diagnostics. The
+        affine family is transformed as-is: it is diagonal on oscillatory
+        pairs only if it was already rotational in the real basis.
+        Return self when already in the requested basis.
+        """
+        if self.basis == 'phasor':
+            return self
+        method = self.method
+        return replace(
+            self,
+            linear_map=map_to_phasor(self.linear_map, method=method),
+            translation=map_to_phasor(self.translation, method=method),
+            generators=MappingProxyType({
+                j: generator_to_phasor(f, method=method) for j, f in self.generators.items()
+            }),
+            fields=MappingProxyType({
+                j: field_to_phasor(v, method=method) for j, v in self.fields.items()
+            }),
+            residual=map_to_phasor(self.residual, method=method),
+            basis='phasor',
+        )
+
+    def to_real(self, *, atol: float = 1e-12, rtol: float = 1e-10) -> DragtFinnFactorisation:
+        """Return real canonical factors, without refactorising.
+
+        Check inverse-transformed coefficients before dropping imaginary
+        round-off. Tolerances are coefficient-wise, relative to the real
+        part. Raise ValueError if any factor does not represent a real
+        polynomial in real coordinates. Return self if already real.
+        """
+        if self.basis == 'real':
+            return self
+        kwargs = dict(method=self.method, atol=atol, rtol=rtol)
+        return replace(
+            self,
+            linear_map=map_to_real(self.linear_map, **kwargs),
+            translation=map_to_real(self.translation, **kwargs),
+            generators=MappingProxyType({
+                j: generator_to_real(f, **kwargs) for j, f in self.generators.items()
+            }),
+            fields=MappingProxyType({
+                j: field_to_real(v, **kwargs) for j, v in self.fields.items()
+            }),
+            residual=map_to_real(self.residual, **kwargs),
+            basis='real',
+        )
+
     def reconstruct(self) -> TpsaMap:
-        """Rebuild the original coordinate map through its input order."""
+        """Rebuild the coordinate map in the current basis through its input order."""
         result = self.linear_map.copy()
         for field in reversed(tuple(self.fields.values())):
             if field.norm() != 0.:
