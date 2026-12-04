@@ -15,6 +15,7 @@ from madng_tpsa import TpsaMap, TpsaVectorField
 
 from .factorisation import DragtFinnFactorisation, _check_residual, _coasting_grade
 from .phasor import PHASOR_NAMES
+from . import observables
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -145,6 +146,80 @@ class NonlinearNormalForm:
     def basis(self):
         return 'phasor'
 
+    @property
+    def argument_scales(self):
+        """Physical argument = scale * internal argument, in phasor labels."""
+        return self.factorisation.argument_scales
+
+    @property
+    def coordinate_scales(self):
+        return self.factorisation.coordinate_scales
+
+    @property
+    def coordinate_scale(self):
+        return self.factorisation.coordinate_scale
+
+    @property
+    def parameter_scales(self):
+        return self.factorisation.parameter_scales
+
+    @property
+    def action_descriptor(self):
+        """Descriptor for physical actions and original spectator arguments."""
+        return observables.action_descriptor(self)
+
+    @property
+    def action_hamiltonian(self):
+        """Action-dependent part of the nonlinear Hamiltonian, in physical units.
+
+        In a resonant normal form this is only an action projection.
+        """
+        return observables.action_hamiltonian(self)
+
+    @property
+    def linear_tunes(self):
+        """Fractional linear tunes as TPSAs in unscaled spectators."""
+        return observables.linear_tunes(self)
+
+    @property
+    def tunes(self):
+        """Mapping qx, qy, qs -> physical action/parameter tune TPSAs.
+
+        The constant parts are fractional tunes. A one-turn map cannot
+        recover their integer parts. Raise for non-action resonant terms;
+        action_hamiltonian remains available as a projection in that case.
+        """
+        return observables.tune_polynomials(self)
+
+    @property
+    def rdts(self):
+        """Ordered transformation-generator coefficients in physical units.
+
+        Keys are phasor exponent tuples, values are complex spectator TPSAs
+        on action_descriptor (independent of J). These are not the BCH
+        logarithm of the full transformation. Absent keys represent zero.
+        """
+        return observables.rdt_coefficients(self, self.transformation_generators)
+
+    @property
+    def resonant_terms(self):
+        """Retained non-action normal-generator coefficients, in physical units."""
+        return observables.rdt_coefficients(self, self.normal_generators, resonant=True)
+
+    @property
+    def transverse_rdts(self):
+        """Four-index RDTs of this normal form at zero longitudinal action.
+
+        In 6D select terms without longitudinal phasor powers. This is not
+        equivalent to turning the RF off and normalising a separate 4D map.
+        In 56D the pzeta dependence of the coefficients is preserved.
+        """
+        rank = 4 if self.factorisation.method == '56d' else self.normal_map.num_vars
+        if rank < 4:
+            raise ValueError('Transverse RDTs require two transverse modes.')
+        return MappingProxyType({powers[:4]: value for powers, value in self.rdts.items()
+                                 if not any(powers[4:])})
+
     @classmethod
     def from_factorisation(
         cls, factorisation: DragtFinnFactorisation, *, resonance_tol: float = 1e-10,
@@ -245,6 +320,11 @@ class NonlinearNormalForm:
                             atol=atol, rtol=rtol, label=f'Reconstruction at total degree {n}')
         return result
 
-    def reconstruct(self) -> TpsaMap:
-        """Reconstruct the projected input map, in the phasor basis."""
-        return self.transformation << (self.normal_map << self.inverse_transformation)
+    def reconstruct(self, *, physical: bool = False) -> TpsaMap:
+        """Reconstruct in phasors; physical=True undoes the numerical scaling."""
+        result = self.transformation << (self.normal_map << self.inverse_transformation)
+        if physical:
+            from .linear import rescale_map
+
+            result = rescale_map(result, self.argument_scales, inverse=True)
+        return result

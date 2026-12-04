@@ -223,6 +223,21 @@ class LinearNormalForm:
         return self._linear_result.argument_scales.copy()
 
     @property
+    def coordinate_scales(self) -> dict[str, float]:
+        scales = self.argument_scales
+        return {name: scales[name] for name in self.scaled_normalised_map.descriptor.var_names}
+
+    @property
+    def coordinate_scale(self) -> float:
+        """Common scale of the oscillatory normalised coordinates."""
+        return self.argument_scales[self.scaled_normalised_map.descriptor.var_names[0]]
+
+    @property
+    def parameter_scales(self) -> dict[str, float]:
+        scales = self.argument_scales
+        return {name: scales[name] for name in self.scaled_normalised_map.descriptor.param_names}
+
+    @property
     def max_parameter_degree(self) -> int:
         """Highest parameter degree solved by the linear normalisation."""
         return self._linear_result.max_parameter_degree
@@ -241,7 +256,7 @@ class LinearNormalForm:
         """
         result = DragtFinnFactorisation.from_map(
             self.scaled_normalised_map, grading=grading, method=self.method,
-            atol=atol, rtol=rtol,
+            argument_scales=self.argument_scales, atol=atol, rtol=rtol,
         )
         if grading == 'phase_space':
             # The normalising coordinates use a common scale for all oscillatory

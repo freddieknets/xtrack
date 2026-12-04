@@ -128,6 +128,42 @@ class DragtFinnFactorisation:
     method: Method | None = None
     basis: Basis = 'real'
     _real_var_names: tuple[str, ...] | None = field(default=None, repr=False)
+    argument_scales: Mapping[str, float] = field(default_factory=dict)
+
+    def __post_init__(self):
+        d = self.linear_map.descriptor
+        names = d.var_names + d.param_names
+        if set(self.argument_scales) - set(names):
+            raise ValueError('Unknown TPSA argument in factorisation scales.')
+        scales = {name: float(self.argument_scales.get(name, 1.)) for name in names}
+        if any(not np.isfinite(s) or s <= 0. for s in scales.values()):
+            raise ValueError('Argument scales must be finite and positive.')
+        rank = 4 if self.method == '56d' else d.num_vars
+        a = scales[names[0]]
+        if any(scales[name] != a for name in names[:rank]):
+            raise ValueError('All oscillatory coordinates must have the same scale.')
+        if rank < d.num_vars and not np.isclose(
+            scales[names[4]] * scales[names[5]], a*a, rtol=1e-12, atol=0.,
+        ):
+            raise ValueError('Coasting longitudinal scales must have product a**2.')
+        object.__setattr__(self, 'argument_scales', MappingProxyType(scales))
+
+    @property
+    def coordinate_scales(self) -> dict[str, float]:
+        return {name: self.argument_scales[name] for name in self.linear_map.descriptor.var_names}
+
+    @property
+    def coordinate_scale(self) -> float:
+        """Common oscillatory-coordinate scale (also in the phasor basis)."""
+        return self.argument_scales[self.linear_map.descriptor.var_names[0]]
+
+    @property
+    def parameter_scales(self) -> dict[str, float]:
+        return {name: self.argument_scales[name] for name in self.linear_map.descriptor.param_names}
+
+    def _scales_in_descriptor(self, descriptor):
+        coordinates = dict(zip(descriptor.var_names, self.coordinate_scales.values(), strict=True))
+        return coordinates | self.parameter_scales
 
     @property
     def projection_errors_basis(self) -> Literal['real']:
@@ -151,7 +187,8 @@ class DragtFinnFactorisation:
 
     @classmethod
     def from_map(cls, m: TpsaMap, *, grading: Grading = 'total',
-                 method: Method | None = None, atol: float = 1e-12, rtol: float = 1e-9):
+                 method: Method | None = None, atol: float = 1e-12, rtol: float = 1e-9,
+                 argument_scales: Mapping[str, float] | None = None):
         """Factor a map in a real canonical coordinate basis (2D, 4D, or 6D).
 
         The default grading preserves the MAD-NG convention. Select
@@ -162,6 +199,9 @@ class DragtFinnFactorisation:
         Reduced 5D maps must first be represented as 4D with conserved momentum
         as a parameter, or supplied as their full canonical 56D map.
         Coefficient tolerances refer to the supplied (preferably scaled) map.
+        argument_scales describes an already scaled input; it does not scale
+        the map. Missing arguments have unit scale. Physical arguments equal
+        scale times internal arguments; oscillatory scales must be common.
         """
         if grading not in ('total', 'phase_space'):
             raise ValueError(f'Unknown Dragt factorisation grading: {grading!r}')
@@ -260,7 +300,8 @@ class DragtFinnFactorisation:
             _check_residual(residual.homogeneous(n), centred.homogeneous(n),
                             atol=atol, rtol=rtol, label=f'Final residual at total degree {n}')
         return cls(linear_map, translation, MappingProxyType(generators), MappingProxyType(fields),
-                   residual, MappingProxyType(errors), grading=grading, method=method)
+                   residual, MappingProxyType(errors), grading=grading, method=method,
+                   argument_scales={} if argument_scales is None else argument_scales)
 
     def to_phasor(self) -> DragtFinnFactorisation:
         """Express all factors in Forest/MAD-NG phasor coordinates.
@@ -276,9 +317,11 @@ class DragtFinnFactorisation:
         if self.basis == 'phasor':
             return self
         method = self.method
+        linear_map = map_to_phasor(self.linear_map, method=method)
         return replace(
             self,
-            linear_map=map_to_phasor(self.linear_map, method=method),
+            linear_map=linear_map,
+            argument_scales=self._scales_in_descriptor(linear_map.descriptor),
             translation=map_to_phasor(self.translation, method=method),
             generators=MappingProxyType({
                 j: generator_to_phasor(f, method=method) for j, f in self.generators.items()
@@ -302,9 +345,11 @@ class DragtFinnFactorisation:
         if self.basis == 'real':
             return self
         kwargs = dict(method=self.method, real_names=self._real_var_names, atol=atol, rtol=rtol)
+        linear_map = map_to_real(self.linear_map, **kwargs)
         return replace(
             self,
-            linear_map=map_to_real(self.linear_map, **kwargs),
+            linear_map=linear_map,
+            argument_scales=self._scales_in_descriptor(linear_map.descriptor),
             translation=map_to_real(self.translation, **kwargs),
             generators=MappingProxyType({
                 j: generator_to_real(f, **kwargs) for j, f in self.generators.items()
@@ -317,10 +362,15 @@ class DragtFinnFactorisation:
             _real_var_names=None,
         )
 
-    def reconstruct(self) -> TpsaMap:
-        """Rebuild the coordinate map in the current basis through its input order."""
+    def reconstruct(self, *, physical: bool = False) -> TpsaMap:
+        """Rebuild the map; physical=True undoes scaling, not linear normalisation."""
         result = self.linear_map.copy()
         for field in reversed(tuple(self.fields.values())):
             if field.norm() != 0.:
                 result = result.exp_fgrad(field)
-        return self.translation << result
+        result = self.translation << result
+        if physical:
+            from .linear import rescale_map
+
+            result = rescale_map(result, self.argument_scales, inverse=True)
+        return result
