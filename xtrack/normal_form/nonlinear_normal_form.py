@@ -7,19 +7,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 from madng_tpsa import TpsaMap, TpsaVectorField
 
+from .linear_normal_form import LinearNormalForm
 from .factorisation import DragtFinnFactorisation, _check_residual, _coasting_grade
 from .phasor import PHASOR_NAMES
 from . import observables
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from madng_tpsa import ComplexTpsa, Tpsa
+    from madng_tpsa import Descriptor, ComplexTpsa, Tpsa, TpsaMap
+
+    from .longitudinal import Method
+    from .factorisation import Grading
+    from ..line import Line, LineParticleRef
+    from ..particles import Particles
 
 
 def solve_homological_equation(
@@ -141,6 +147,48 @@ class NonlinearNormalForm:
     normal_generators: Mapping[int, ComplexTpsa]
     transformation_generators: Mapping[int, ComplexTpsa]
     resonance_tol: float
+
+    @classmethod
+    def from_line(
+        cls,
+        line: Line,
+        *,
+        method: Method | None = None,
+        momentum_as_parameter: bool = None,
+        particle_ref: Particles | LineParticleRef | None = None,
+        co_ref: Particles | None = None,
+        co_tracking_iterations: int = 2,
+        retrack_around_parametric_co: bool = True,
+        symplectify: bool = True,
+        symplectify_before: bool = False,
+        max_parameter_degree: int | None = None,
+        parameter_scales: Mapping[str, float] | Literal['auto'] | None = 'auto',
+        coordinate_scale: float = 2.**-10,
+        descriptor: Descriptor | None = None,
+        verbose: bool = False,
+        grading: Grading = 'phase_space',
+        resonance_tol: float = 1e-10,
+        atol: float = 1e-12,
+        rtol: float = 1e-9,
+    ):
+        nf_linear = LinearNormalForm.from_line(
+            line=line,
+            method=method,
+            momentum_as_parameter=momentum_as_parameter,
+            particle_ref=particle_ref,
+            co_ref=co_ref,
+            co_tracking_iterations=co_tracking_iterations,
+            retrack_around_parametric_co=retrack_around_parametric_co,
+            symplectify=symplectify,
+            symplectify_before=symplectify_before,
+            max_parameter_degree=max_parameter_degree,
+            parameter_scales=parameter_scales,
+            coordinate_scale=coordinate_scale,
+            descriptor=descriptor,
+            verbose=verbose,
+        )
+        fact = nf_linear.factorisation(grading=grading, atol=atol, rtol=rtol)
+        return cls.from_factorisation(fact, resonance_tol=resonance_tol, atol=atol, rtol=rtol)
 
     @property
     def basis(self):

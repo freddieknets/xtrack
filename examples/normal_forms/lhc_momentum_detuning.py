@@ -8,8 +8,6 @@ import numpy as np
 from numpy.polynomial import Polynomial
 import matplotlib.pyplot as plt
 
-from madng_tpsa import TpsaTensor
-
 import xtrack as xt
 from xtrack.normal_form import LinearNormalForm
 
@@ -23,14 +21,16 @@ print(tw.qx.format(coeff_spec='.5g'))
 print(tw.qy.format(coeff_spec='.5g'))
 
 # We can change variables from pzeta to delta.
-# The new var_name in the new descriptor is inferred
-# from the variable name in the function signature.
+# The new var_name in the new descriptor is inferred from the function signature.
 def pzeta_from_delta(delta):
     b0 = line.particle_ref.beta0[0]
     u = 2*delta + delta**2
     return u / (1 + np.sqrt(1 + b0**2 * u))
-print(tw.qx.change_basis({'pzeta': pzeta_from_delta}).format(coeff_spec='.5g'))
-print(tw.qy.change_basis({'pzeta': pzeta_from_delta}).format(coeff_spec='.5g'))
+qx_d = tw.qx.change_basis({'pzeta': pzeta_from_delta})
+print(qx_d.format(coeff_spec='.5g'))
+
+# Example derivative
+print(qx_d.derivative(('delta', 2)).const_part)
 
 
 # The same calculation in MAD-NG:
@@ -60,12 +60,10 @@ print(qx_mad)
 print(qy_mad)
 
 
-# Comparison
-qx_new = TpsaTensor([tw.qx])
-qy_new = TpsaTensor([tw.qy])
+# Comparison plot
 pzeta = np.linspace(-1, 1, 200)
-qx_xt = [qx_new.evaluate(var_values=[0,0,0,0], param_values=[1.e-3*pp])[0] for pp in pzeta]
-qy_xt = [qy_new.evaluate(var_values=[0,0,0,0], param_values=[1.e-3*pp])[0] for pp in pzeta]
+qx_xt = tw.qx.evaluate(param_values=1.e-3*pzeta)
+qy_xt = tw.qy.evaluate(param_values=1.e-3*pzeta)
 
 fig, ax = plt.subplots(2, 2, figsize=(12,8))
 ax[0][0].plot(pzeta, qx_mad(1.e-3*pzeta), label='MAD-NG')
@@ -86,5 +84,6 @@ ax[0][0].legend()
 ax[0][1].legend()
 ax[1][0].set_yscale('log')
 ax[1][1].set_yscale('log')
+fig.set_title('Linear normal form — tune dependence on momentum')
 plt.tight_layout()
 plt.show()

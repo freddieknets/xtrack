@@ -3,13 +3,18 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 
+from madng_tpsa import Descriptor
+
+import xtrack as xt
+from xtrack.tpsa import COORDS
 from xtrack.normal_form import LinearNormalForm
 from xtrack.normal_form.inspect import inspect_symplectic_defect, inspect_linear_family
 
-from get_lhc_lattice import generate_lhc_with_params
-
-env, descriptor = generate_lhc_with_params('trim')
+env = xt.load('lhc_2026_15cm.json')
 line = env.b1
+descriptor = Descriptor(var_names=COORDS, order=6, param_names=['k'], param_order=1)
+env.vars['dkqt.12r1'] = descriptor.param('k')  # Promote the variable to a TPSA parameter
+env.ref['mqt.12r1.b1'].k1 += env.ref['dkqt.12r1']
 
 normal = LinearNormalForm.from_line(
     line,
@@ -52,5 +57,3 @@ print("Inspection:")
 print(f"Argument scales: {normal.argument_scales}")
 inspect_symplectic_defect(normal.scaled_normalised_map, lidx)
 inspect_linear_family(normal.scaled_normalised_map, lidx)
-
-tw = normal.twiss()

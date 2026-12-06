@@ -136,7 +136,6 @@ class ParametricTwiss:
             if idx2 == 2 and self.method != '6d':
                 raise NotImplementedError  # TODO: check what regular twiss4d outputs
                 raise ValueError("No longitudinal mode in 4D twiss!")
-        print(f"Retrieving {name} [{idx1}, {idx2}]")
         return mat[idx1, idx2]
 
     @property
