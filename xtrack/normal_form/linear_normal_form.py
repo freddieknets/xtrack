@@ -157,6 +157,10 @@ class LinearNormalForm:
         return self._particle_ref
 
     @property
+    def descriptor(self) -> Descriptor:
+        return self.tracked_map.descriptor
+
+    @property
     def tracked_map(self) -> Particles:
         return self._one_turn_map_result.retracked_map or self._one_turn_map_result.tracked_map
 
@@ -395,5 +399,12 @@ class LinearNormalForm:
             beta0=float(m.beta0),
             pzeta0=float(c0[5]),
         )
+
+        degree = self.max_parameter_degree
+        result.W_matrix = result.W_matrix.truncate(degree)
+        result.alpha_matrix = result.alpha_matrix.truncate(degree)
+        result.beta_matrix = result.beta_matrix.truncate(degree)
+        result.gamma_matrix = result.gamma_matrix.truncate(degree)
+        result.phase_advance = result.phase_advance.truncate(degree)
         result._full_turn_tunes = result.phase_advance[:, -1].copy()
         return result.select(at)

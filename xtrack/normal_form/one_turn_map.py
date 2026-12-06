@@ -185,19 +185,38 @@ def get_one_turn_map(
 
         retracked_map = None
         if retrack_around_parametric_co:
-            # Track again
+            # Track directly around the parametric closed orbit.
             retracked_map = _create_map_from_initial_map(co_ref, forward + c0)
             line.track(retracked_map)
-            m = retracked_map.to_map() - c0
-            # Solve parameter-dependent closed orbit again
-            ck = _get_parameter_orbit(m, _lidx, momentum_as_parameter=momentum_as_parameter)
+
+            # G = M0 << X
+            g = retracked_map.to_map() - c0
+
+            # Centre the retracked map in the original parametric frame.
+            old_backward = backward
+            centred_map = old_backward << g
+
+            # Recover the nominally centred map.
+            m = g << old_backward
+
+            # Solve only for the residual parametric orbit.
+            dck = _get_parameter_orbit(
+                centred_map, _lidx,
+                momentum_as_parameter=momentum_as_parameter,
+            )
+
+            # Accumulate the correction.
+            ck = ck + dck
             forward, backward = _get_orbit_translation(ck, _lidx)
             orbit = ck.copy()
             orbit.const_part = c0
 
-    # Centre!
-    # -------
-    centred_map = backward << (m << forward)
+            # Relate the new input frame to the retracked input frame.
+            correction = old_backward << forward
+            centred_map = backward << (g << correction)
+
+        else:
+            centred_map = backward << (m << forward)
 
     # Mc6 = backward << (m << forward)
     # options = dict(momentum_as_parameter=True)
