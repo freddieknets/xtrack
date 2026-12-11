@@ -280,8 +280,10 @@ class DragtFinnFactorisation:
         errors = {}
         for n in range(2, order + 1):
             j = n + 1
-            selected = (_coasting_grade(remainder, n) if coasting
-                        else remainder.homogeneous(n, wrt=wrt))
+            if coasting:
+                selected = _coasting_grade(remainder, n)
+            else:
+                selected = remainder.homogeneous(n, wrt=wrt)
             raw = TpsaVectorField(selected.components)
             generator = raw.to_generator(extend_order=True, validate=False)
             generators[j] = generator
