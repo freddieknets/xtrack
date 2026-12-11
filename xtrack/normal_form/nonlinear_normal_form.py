@@ -191,6 +191,10 @@ class NonlinearNormalForm:
         return cls.from_factorisation(fact, resonance_tol=resonance_tol, atol=atol, rtol=rtol)
 
     @property
+    def linear_normal_form(self):
+        return self.factorisation.linear_normal_form
+
+    @property
     def basis(self):
         return 'phasor'
 

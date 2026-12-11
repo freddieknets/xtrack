@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from madng_tpsa import Tpsa, ComplexTpsa
     from .longitudinal import Method
+    from .linear_normal_form import LinearNormalForm
 
 
 Grading = Literal['total', 'phase_space']
@@ -126,6 +127,7 @@ class DragtFinnFactorisation:
     projection_errors: Mapping[int, float]
     grading: Grading = 'total'
     method: Method | None = None
+    linear_normal_form: LinearNormalForm | None = None
     basis: Basis = 'real'
     _real_var_names: tuple[str, ...] | None = field(default=None, repr=False)
     argument_scales: Mapping[str, float] = field(default_factory=dict)
@@ -186,9 +188,17 @@ class DragtFinnFactorisation:
         return offset
 
     @classmethod
-    def from_map(cls, m: TpsaMap, *, grading: Grading = 'total',
-                 method: Method | None = None, atol: float = 1e-12, rtol: float = 1e-9,
-                 argument_scales: Mapping[str, float] | None = None):
+    def from_map(
+        cls,
+        m: TpsaMap,
+        *,
+        linear_normal_form: LinearNormalForm | None = None,
+        grading: Grading = 'total',
+        method: Method | None = None,
+        atol: float = 1e-12,
+        rtol: float = 1e-9,
+        argument_scales: Mapping[str, float] | None = None
+    ):
         """Factor a map in a real canonical coordinate basis (2D, 4D, or 6D).
 
         The default grading preserves the MAD-NG convention. Select
@@ -301,6 +311,7 @@ class DragtFinnFactorisation:
                             atol=atol, rtol=rtol, label=f'Final residual at total degree {n}')
         return cls(linear_map, translation, MappingProxyType(generators), MappingProxyType(fields),
                    residual, MappingProxyType(errors), grading=grading, method=method,
+                   linear_normal_form=linear_normal_form,
                    argument_scales={} if argument_scales is None else argument_scales)
 
     def to_phasor(self) -> DragtFinnFactorisation:

@@ -259,8 +259,13 @@ class LinearNormalForm:
         given by ``argument_scales``. No additional tracking is performed.
         """
         result = DragtFinnFactorisation.from_map(
-            self.scaled_normalised_map, grading=grading, method=self.method,
-            argument_scales=self.argument_scales, atol=atol, rtol=rtol,
+            self.scaled_normalised_map,
+            grading=grading,
+            method=self.method,
+            argument_scales=self.argument_scales,
+            atol=atol,
+            rtol=rtol,
+            linear_normal_form=self
         )
         if grading == 'phase_space':
             # The normalising coordinates use a common scale for all oscillatory
