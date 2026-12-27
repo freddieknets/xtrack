@@ -339,6 +339,9 @@ class Tracker:
             t0 = perf_counter()
 
         if isinstance(particles, ParticlesTpsa):
+            if isinstance(self._context, getattr(xo, 'ContextMetal', ())):
+                self._context.record_cpu_fallback(
+                    'TPSA tracking')
             out = self._track_tpsa(
                 particles,
                 *args,
@@ -371,6 +374,9 @@ class Tracker:
         assert self.iscollective in (True, False)
         if (self.iscollective or self.line.enable_time_dependent_vars
             or 'log' in kwargs and kwargs['log'] is not None):
+            if isinstance(self._context, getattr(xo, 'ContextMetal', ())):
+                self._context.record_cpu_fallback(
+                    'Collective, time-dependent, or logged tracking')
             tracking_func = self._track_with_collective
         else:
             tracking_func = self._track_no_collective
@@ -1866,6 +1872,22 @@ class Tracker:
             particles._init_random_number_generator()
 
         self._prepare_particle_time_s_and_reference_turns(particles)
+
+        if isinstance(self._context, getattr(xo, 'ContextMetal', ())):
+            from ._metal import try_track
+            full_turns = (ele_start == 0 and flag_end_first_turn_actions
+                          and num_elements_first_turn == self.num_elements
+                          and num_elements_last_turn == 0
+                          and (not num_middle_turns or flag_end_middle_turn_actions))
+            if try_track(self, particles, turns=1 + num_middle_turns,
+                         full_turns=full_turns, track_flags=track_flags,
+                         monitor=flag_monitor or multi_element_monitor is not None):
+                self._advance_particle_time_s_and_reference_turns(particles, 1)
+                self._advance_particle_time_s_and_reference_turns(
+                    particles, num_middle_turns)
+                self.record_last_track = None
+                self.record_multi_element_last_track = None
+                return
 
         track_kernel, tracker_data = self.get_track_kernel_and_data_for_present_config()
         track_kernel.description.n_threads = particles._capacity
