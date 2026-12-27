@@ -31,7 +31,7 @@ void Drift_single_particle_exact(XT_THREAD LocalParticle* part, xt_real length){
     xt_float_or_tpsa const rv0v    = XT_ONE / LocalParticle_get_rvv(part);
     xt_float_or_tpsa const one_plus_delta = XT_ONE + LocalParticle_get_delta(part);
 
-    xt_float_or_tpsa const one_over_pz = XT_ONE / XT_SQRT(one_plus_delta*one_plus_delta
+    xt_float_or_tpsa const one_over_pz = XT_ONE / sqrt(one_plus_delta*one_plus_delta
                                        - px * px - py * py);
     xt_float_or_tpsa const dzeta = XT_ONE - rv0v * one_plus_delta * one_over_pz;
 

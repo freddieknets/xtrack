@@ -17,7 +17,6 @@ typedef double xt_real;
 #define XT_ZERO 0.0
 #define XT_ONE 1.0
 #define XT_TWO 2.0
-#define XT_SQRT sqrt
 #define XT_FROM_INDEX(i) ((double)(i))
 
 #include "xobjects/headers/common.h"

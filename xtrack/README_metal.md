@@ -31,8 +31,11 @@ particle through the line. Both use the same element expressions.
   including the scalar parameters in TPSA builds. Metal uses Xobjects'
   software binary64 type with overloaded arithmetic and comparisons.
 - Use `XT_ZERO`, `XT_ONE`, `XT_TWO`, `XT_FROM_INDEX` (non-negative integers),
-  and `XT_SQRT`. Pass other constants as binary64 parameters. Avoid float
-  literals, casts, and implicit conversions on the Metal path.
+  and ordinary maths calls such as `sqrt(x)`. Pass other constants as
+  binary64 parameters. Avoid float literals, casts, and implicit conversions
+  on the Metal path. Check new transcendental calls against the reference
+  tracker separately. Both halves of a Metal map share the same algorithms,
+  which can round differently from the host maths library.
 - Qualify local pointers with `XT_THREAD` and shared coefficient pointers
   with `XT_COEFF`. These expand to nothing on ordinary targets.
 - `XTRACK_METAL_MAP` selects the compact particle and element interfaces
