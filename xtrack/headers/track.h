@@ -6,6 +6,20 @@
 #ifndef XTRACK_TRACK_H
 #define XTRACK_TRACK_H
 
+#ifdef XTRACK_METAL_MAP
+#include "xtrack/headers/metal/track.h"
+#else
+
+// Scalar element parameters stay double even for TPSA tracking.
+typedef double xt_real;
+#define XT_THREAD
+#define XT_COEFF
+#define XT_ZERO 0.0
+#define XT_ONE 1.0
+#define XT_TWO 2.0
+#define XT_SQRT sqrt
+#define XT_FROM_INDEX(i) ((double)(i))
+
 #include "xobjects/headers/common.h"
 #include "xobjects/headers/atomicadd.h"
 #include "xtrack/headers/constants.h"
@@ -129,4 +143,5 @@
 // LocalParticle to be included after defining the per-particle macros used by its API.
 #include "xtrack/particles/headers/local_particle.h"
 
+#endif  // XTRACK_METAL_MAP
 #endif  // XTRACK_TRACK_H

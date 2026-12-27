@@ -112,6 +112,8 @@ def main():
     if args.threads < 0 or min(args.particles, args.steps, args.turns, args.repeats) < 1:
         parser.error('Use positive sizes and a non-negative thread count.')
     fractions = [0.2, 0.3, 'auto', 1.] if args.fetch or args.vf64 else []
+    if not (args.fetch or args.vf64):
+        print('CPU controls only. Use --fetch or --vf64 PATH to include Metal.')
     if args.fractions:
         fractions = [f if f == 'auto' else float(f) for f in args.fractions]
     if any(fractions) and not (args.fetch or args.vf64):

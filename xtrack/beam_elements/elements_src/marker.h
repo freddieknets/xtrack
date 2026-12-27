@@ -8,6 +8,6 @@
 
 #include "xtrack/headers/track.h"
 
-GPUFUN void Marker_track_local_particle(MarkerData el, LocalParticle* part0) {}
+GPUFUN void Marker_track_local_particle(MarkerData el, XT_THREAD LocalParticle* part0) {}
 
 #endif  // XTRACK_MARKER_H

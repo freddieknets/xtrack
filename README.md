@@ -4,7 +4,7 @@ Python package for tracking simulations in particle accelerators on CPU and GPU.
 
 ## Experimental Metal tracking
 
-Requires Xobjects with `ContextMetal`. Ordinary CPU, CUDA, and OpenCL
+Requires the Xobjects `ContextMetal` version with shared headers and CPU blocks. Ordinary CPU, CUDA, and OpenCL
 tracking remain available without that extension.
 
 ```python
@@ -28,9 +28,12 @@ and exact drifts, simple thin quadrupoles, zero-length thin multipoles
 without curvature, relative components, taper, or radiation, and aligned
 rectangular and elliptical apertures. It re-reads the element data on every
 call. After losses compare by particle ID, as the array order can change.
-Partial turns, monitors, backtracking, transformations, collective or
-time-dependent tracking, and other unsupported configurations use the
-ordinary CPU tracker by default. The example rejects these fallbacks.
+Unsupported element types and settings fail during tracker construction,
+even with `compile=False`. Mutable settings are checked again at tracking
+time. Partial turns, monitors, backtracking, collective tracking, and other
+unsupported requests also raise by default. Set `allow_cpu_fallback=True`
+to permit ordinary CPU tracking for unsupported requests. Native Metal
+compilation remains lazy until the first non-empty GPU dispatch.
 
 Metal uses software binary64. The default verifies each Metal result
 against the CPU implementation of the same map. It cannot catch a mistake

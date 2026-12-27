@@ -11,9 +11,9 @@
 
 
 GPUFUN
-void Drift_track_local_particle(DriftData el, LocalParticle* part0){
+void Drift_track_local_particle(DriftData el, XT_THREAD LocalParticle* part0){
 
-    double length = DriftData_get_length(el);
+    xt_real length = DriftData_get_length(el);
     if (LocalParticle_check_track_flag(part0, XS_FLAG_BACKTRACK)) {
         length = -length;
     }

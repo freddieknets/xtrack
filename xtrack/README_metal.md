@@ -1,70 +1,48 @@
 # Adding Metal support to an element
 
-The experimental Metal tracker in [`_metal.py`](_metal.py) runs a fused
-whole-turn map, one particle per work item. It does not automatically translate
-the regular element C kernels to Metal. The same map body runs on CPU and GPU.
+The CPU and Metal maps compile the element headers in
+[`beam_elements/elements_src/`](beam_elements/elements_src/). The CPU
+executes a block of particles per element. A Metal thread tracks one
+particle through the line. Both use the same element expressions.
 
-## Adding an element or extending its supported features
+## Adding an element
 
-1. **Encode the element.** In `_encode()`, extend the supported element types
-   and assign a new operation code (or extend an existing operation). Append
-   the required parameters to `values` (binary64) and use the integer
-   operation record to identify the operation, its parameter offset, and
-   any additional integer information. Parameters are read on every tracking
-   call, so do not cache strengths or other mutable element values.
-2. **Implement the operation.** Add its branch in `_BODY`. Start from the
-   corresponding regular tracking routine in
-   [`beam_elements/elements_src/`](beam_elements/elements_src/) and preserve
-   the physics conventions, order of operations, state updates, and loss
-   checks. Use the existing per-particle locals. If extra particle fields are
-   required, update the argument lists and their write/read classification.
-3. **Guard unsupported settings.** Reject features not implemented by the
-   Metal map with `NotImplementedError` in the encoder, before tracking
-   modifies particles. The adapter then falls back to the ordinary CPU
-   tracker (or raises if `allow_cpu_fallback=False`). Do not silently ignore
-   a non-default element property, transformation, or tracking feature.
+1. Start with the regular `*_track_local_particle` routine. For a simple
+   example see [SimpleThinQuadrupole](beam_elements/elements_src/simplethinquadrupole.h).
+   Use the usual per-particle blocks and `LocalParticle` API. Put any shared
+   physics needed by a subset of an element in a common helper, as in
+   [track_simple_kick.h](beam_elements/elements_src/track_simple_kick.h).
+2. Register the exact class and its fields in `_FIELDS` in [`_metal.py`](_metal.py)
+   and include its header in [`metal/track_line.h`](headers/metal/track_line.h).
+   The registry supplies dispatch cases and scalar getters. For array or
+   integer fields, check the layout and add the corresponding getters.
+   Cache field offsets only. Expressions can change the values between calls.
+3. Reject unsupported modes in `_validate` at build time and check mutable
+   settings again in `_MetalLayout.read`. Add any new particle fields to
+   the Python argument lists and the matching C struct, in the same order.
+   Check loss indices, global aperture checks for thick elements, and turn
+   bookkeeping before enabling the class. The current map assumes forward,
+   flag-free, independent tracking over complete turns.
 
-For example, the simple thin quadrupole encodes `el.knl[1]` in `values`
-and applies its two momentum kicks in operation 3.
+## Scalar and pointer types
 
-## Binary64 and the map contract
-
-Metal stores `xo_real` as the integer bit pattern of a binary64 value,
-whereas the CPU uses `double`. Use the shared operations from Xobjects:
-
-- Arithmetic: `XO_ADD`, `XO_SUB`, `XO_MUL`, `XO_DIV`, `XO_NEG`, `XO_SQRT`.
-- Comparison: `XO_LE`; constants: `XO_ZERO`, `XO_ONE`, `XO_TWO`.
-- Use `xo_int` and ordinary integer operations for indices and counters.
-- Pass other real constants through `values`. Never use native arithmetic,
-  comparisons, casts, or floating-point literals on `xo_real`.
-
-For example, write `XO_ADD(x, XO_MUL(k, p))`, not `x + k*p`.
-If another binary64 operation is needed, extend both implementations in
-Xobjects' `context_metal.py` and validate it before using it here.
-
-Each work item may access and update only its own particle. The encoded
-lattice arrays (`ops` and `values`) are shared and read-only. Compaction
-after losses is handled outside the map.
+- Keep `xt_float_or_tpsa` for coordinates that can carry TPSAs. Use `xt_real`
+  for ordinary scalar parameters. It aliases `double` for standard contexts,
+  including the scalar parameters in TPSA builds. Metal uses Xobjects'
+  software binary64 type with overloaded arithmetic and comparisons.
+- Use `XT_ZERO`, `XT_ONE`, `XT_TWO`, `XT_FROM_INDEX` (non-negative integers),
+  and `XT_SQRT`. Pass other constants as binary64 parameters. Avoid float
+  literals, casts, and implicit conversions on the Metal path.
+- Qualify local pointers with `XT_THREAD` and shared coefficient pointers
+  with `XT_COEFF`. These expand to nothing on ordinary targets.
+- `XTRACK_METAL_MAP` selects the compact particle and element interfaces
+  for both halves. `XO_CONTEXT_METAL` selects the device code only.
 
 ## Validation
 
-Extend [`tests/test_metal_tracking.py`](../tests/test_metal_tracking.py)
-with a comparison against ordinary Xtrack tracking, including non-default
-parameters, relevant limits, and parameter changes between tracking calls.
-Compare by particle ID when there can be losses. Use the strict CPU reference
-(with floating-point contraction disabled); the hybrid map's built-in bitwise
-verification alone cannot detect physics mistakes shared by its CPU and GPU
-implementations.
-
-Run from the Xtrack repository root:
-
-```sh
-python -m pytest -q tests/test_metal_tracking.py
-```
-
-This tests the fused map on CPU with `gpu_fraction=0`. On Apple Silicon,
-also run with `XOBJECTS_VF64_PATH` pointing to the pinned VF64-metal checkout
-described in the Xobjects README. Keep verification and
-`allow_cpu_fallback=False` enabled in tests intended to exercise the map, and
-check `last_execution` to confirm which kernel/backend ran. Add a fallback
-test for unsupported settings where appropriate.
+Extend [test_metal_tracking.py](../tests/test_metal_tracking.py) and run
+`python -m pytest -q tests/test_metal_tracking.py`. Compare against ordinary
+Xtrack with contraction disabled. Check by particle ID after losses and
+include changes between calls, partial CPU blocks, and unsupported modes.
+On Apple Silicon, set `XOBJECTS_VF64_PATH` to the pinned VF64 checkout to
+exercise Metal. Check `ctx.last_execution` and keep verification enabled.

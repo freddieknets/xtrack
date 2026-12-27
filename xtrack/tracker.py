@@ -53,6 +53,11 @@ class Tracker:
         particles_monitor_class=None,
         extra_headers=(),
     ):
+        context = _buffer.context if _buffer is not None else _context
+        if isinstance(context, getattr(xo, 'ContextMetal', ())):
+            from ._metal import check_line
+            check_line(context, line)
+
         # Check if there are collective elements
         self.iscollective = False
         for ee in line._elements:
@@ -143,7 +148,12 @@ class Tracker:
         self.line.tracker = self
 
         if compile:
-            _ = self.get_track_kernel_and_data_for_present_config()  # This triggers compilation
+            if (isinstance(self._context, getattr(xo, 'ContextMetal', ()))
+                    and not self._context.allow_cpu_fallback):
+                from ._metal import compile_kernel
+                compile_kernel(self._context)
+            else:
+                _ = self.get_track_kernel_and_data_for_present_config()
 
     def _init_io_buffer(self, io_buffer=None):
         if io_buffer is None:

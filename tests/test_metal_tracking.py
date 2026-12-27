@@ -85,9 +85,10 @@ def test_metal_adapter_against_normal_tracker():
 def test_metal_adapter_fallback():
     ctx = xo.ContextMetal(omp_num_threads=0, gpu_fraction=0,
                           allow_cpu_fallback=False)
-    line = xt.Line(elements=[xt.Drift(length=1.), xt.LimitRect(shift_x=1e-3)])
+    line = xt.Line(elements=[xt.Drift(length=1.), xt.LimitRect()])
     line.build_tracker(_context=ctx, compile=False, use_prebuilt_kernels=False)
     p = xt.Particles(_context=ctx, p0c=7e12, x=[0.1], px=[0.01])
+    line[1].shift_x = 1e-3
     for kwargs in ({'ele_stop': 1}, {'backtrack': True},
                    {'turn_by_turn_monitor': True}, {}):
         with pytest.raises(NotImplementedError):
@@ -100,3 +101,39 @@ def test_metal_adapter_fallback():
     assert 'transformations' in ctx.last_execution['reason']
     assert p.at_turn[0] == 1
     assert p.x[0] == 0.1 + 0.01
+
+
+@pytest.mark.parametrize('compile', [True, False])
+def test_metal_reject_before_build(compile):
+    ctx = xo.ContextMetal(omp_num_threads=0, gpu_fraction=0)
+    line = xt.Line(elements=[xt.Drift(length=1.), xt.Cavity(), xt.LimitRect(shift_x=1e-3)],
+                   element_names=['d', 'rf', 'aper'])
+    with pytest.raises(NotImplementedError, match=r'rf .*Cavity.*aper .*transformations'):
+        line.build_tracker(_context=ctx, compile=compile)
+    assert line.tracker is None
+    assert '_xtrack_metal_turns' not in ctx.kernels
+
+
+@pytest.mark.parametrize('threads', [0, 2])
+def test_metal_layout_updates_and_block_tail(threads):
+    ctx = xo.ContextMetal(omp_num_threads=threads, gpu_fraction=0)
+    line = xt.Line(elements=[xt.Drift(length=1.), xt.LimitRect(min_x=-1., max_x=1.)])
+    line.build_tracker(_context=ctx, compile=True)
+    assert '_xtrack_metal_turns' in ctx.kernels
+    p = xt.Particles(_context=ctx, p0c=7e12, x=np.zeros(513), px=np.full(513, 0.125))
+    line.track(p)
+    np.testing.assert_array_equal(p.x, 0.125)
+    line[0].length = 2.
+    line[0].model = 'exact'
+    line.track(p)
+    np.testing.assert_allclose(p.x, 0.125 + 0.25 / np.sqrt(1. - 0.125**2),
+                               rtol=2e-16, atol=0)
+    line[1].shift_y = 1e-3
+    with pytest.raises(NotImplementedError, match='transformations'):
+        line.track(p)
+    np.testing.assert_array_equal(p.at_turn, 2)
+    line[1].shift_y = 0.
+    line[1].max_x = 0.5
+    line.track(p)
+    np.testing.assert_array_equal(p.state, 0)
+    assert p._num_active_particles == 0

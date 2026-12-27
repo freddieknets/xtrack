@@ -6,8 +6,10 @@
 #ifndef XTRACK_LIMITRECT_H
 #define XTRACK_LIMITRECT_H
 
+#include "xtrack/headers/track.h"
+
 GPUFUN
-void LimitRect_track_local_particle(LimitRectData el, LocalParticle* part0){
+void LimitRect_track_local_particle(LimitRectData el, XT_THREAD LocalParticle* part0){
 #ifdef XTRACK_TPSA_TRACK
     return;
 #else
@@ -16,15 +18,15 @@ void LimitRect_track_local_particle(LimitRectData el, LocalParticle* part0){
         return;
     }
 
-    double const min_x = LimitRectData_get_min_x(el);
-    double const max_x = LimitRectData_get_max_x(el);
-    double const min_y = LimitRectData_get_min_y(el);
-    double const max_y = LimitRectData_get_max_y(el);
+    xt_real const min_x = LimitRectData_get_min_x(el);
+    xt_real const max_x = LimitRectData_get_max_x(el);
+    xt_real const min_y = LimitRectData_get_min_y(el);
+    xt_real const max_y = LimitRectData_get_max_y(el);
 
     START_PER_PARTICLE_BLOCK(part0, part);
 
-        double const x = LocalParticle_get_x(part);
-        double const y = LocalParticle_get_y(part);
+        xt_real const x = LocalParticle_get_x(part);
+        xt_real const y = LocalParticle_get_y(part);
 
         int64_t const is_alive = (int64_t)(
                           (x >= min_x) &&

@@ -3,12 +3,9 @@
 # Copyright (c) CERN, 2026.                 #
 # ######################################### #
 # SPDX-License-Identifier: Apache-2.0
-"""Experimental whole-turn adapter for the optional Xobjects Metal context.
+"""Metal transport and dispatch. Element physics lives in elements_src/."""
+from pathlib import Path
 
-The map processes one particle across the entire lattice. Its CPU and Metal
-variants share the same body. Keep operation order in sync with track_drift.h,
-simplethinquadrupole.h, track_magnet_kick.h, and the aperture headers.
-"""
 import numpy as np
 import xobjects as xo
 import xtrack as xt
@@ -24,130 +21,184 @@ _TRANSFORMS = ('shift_x', 'shift_y', 'shift_s', 'rot_s_rad', 'rot_x_rad',
                'rot_y_rad', 'rot_s_rad_no_frame')
 
 
-def _encode(tracker, turns):
-    # Re-read strengths on each call, including after updates from expressions.
-    config = tracker.config
-    limit = config.get('XTRACK_GLOBAL_XY_LIMIT')
-    if limit is False:
-        limit = None
-    force_exact = config.get('XTRACK_USE_EXACT_DRIFTS', False) is not False
-    ops = [turns, tracker.num_elements, int(limit is not None)]
-    values = [0. if limit is None else float(limit)]
-    for el in tracker._tracker_data_base.elements:
-        kind = type(el)
-        if kind not in (xt.Marker, xt.Drift, xt.SimpleThinQuadrupole,
-                        xt.Multipole, xt.LimitRect, xt.LimitEllipse):
-            raise NotImplementedError(f'Unsupported element {kind.__name__}')
-        if any(getattr(el, attr, 0.) != 0. for attr in _TRANSFORMS):
+# Exact classes only. The field order also defines the generated C getters.
+_FIELDS = {
+    xt.Marker: (),
+    xt.Drift: ('length',),
+    xt.SimpleThinQuadrupole: ('knl',),
+    xt.LimitRect: ('min_x', 'max_x', 'min_y', 'max_y'),
+    xt.LimitEllipse: ('a_squ', 'b_squ', 'a_b_squ'),
+    xt.Multipole: ('inv_factorial_order', 'knl', 'ksl'),
+}
+_IDS = {cls: i for i, cls in enumerate(_FIELDS)}
+
+
+def _validate(el):
+    kind = type(el)
+    if kind not in _FIELDS:
+        raise NotImplementedError(f'Unsupported element {kind.__name__}')
+    if any(getattr(el, attr, 0.) != 0. for attr in _TRANSFORMS):
+        raise NotImplementedError('Element transformations')
+    if kind is xt.Drift and el._model not in (0, 1, 2):
+        raise NotImplementedError(f'Drift model {el._model}')
+    if kind is xt.Multipole and (
+            el.isthick or el.length or el.hxl or el.radiation_flag
+            or el.delta_taper or np.any(el.knl_rel) or np.any(el.ksl_rel)
+            or not 0 <= el.order < min(len(el.knl), len(el.ksl))):
+        raise NotImplementedError('Unsupported Multipole settings')
+
+
+def check_line(ctx, line):
+    # Fail before moving the elements or freezing the line, even with lazy JIT.
+    if ctx.allow_cpu_fallback:
+        return
+    problems = []
+    for name, el in zip(line.element_names, line._elements):
+        try:
+            _validate(el)
+        except NotImplementedError as exc:
+            problems.append(f'{name} ({type(el).__name__}): {exc}')
+    if problems:
+        raise NotImplementedError('ContextMetal cannot track ' + ', '.join(problems))
+
+
+class _MetalLayout:
+    """Cache offsets in the frozen tracker buffer, never the field values."""
+
+    def __init__(self, tracker):
+        ops = [0, tracker.num_elements, 0]
+        offsets, models, transforms = [], [], []
+        self.multipoles = []
+        for j, el in enumerate(tracker._tracker_data_base.elements):
+            _validate(el)
+            kind = type(el)
+            if el._buffer is not tracker._buffer:
+                raise NotImplementedError('Elements outside the tracker buffer')
+            obj = el._xobject
+            ops.extend((_IDS[kind], 1 + len(offsets), 0))
+            if kind is xt.Multipole:
+                self.multipoles.append(j)
+                continue
+            for name in _FIELDS[kind]:
+                if name == 'knl':
+                    offsets.extend(obj.knl._get_offset(k) for k in range(2))
+                else:
+                    offsets.append(obj._get_offset(name))
+            if kind is xt.Drift:
+                models.append(obj._get_offset('model'))
+            transforms.extend(obj._get_offset(field) for field in _TRANSFORMS
+                              if hasattr(obj, field))
+
+        self.template = np.array(ops, dtype=np.int64)
+        self.drift_slots = np.flatnonzero(self.template[3::3] == _IDS[xt.Drift]) * 3 + 5
+        self.fields = np.array(offsets, dtype=np.intp) // 8
+        self.models = np.array(models, dtype=np.intp) // 8
+        self.transforms = np.array(transforms, dtype=np.intp) // 8
+
+    def read(self, tracker, turns):
+        limit = tracker.config.get('XTRACK_GLOBAL_XY_LIMIT')
+        if limit is False:
+            limit = None
+        force_exact = tracker.config.get('XTRACK_USE_EXACT_DRIFTS', False) is not False
+        ops = self.template.copy()
+        ops[0], ops[2] = turns, int(limit is not None)
+        # The buffer can grow between calls. Its tail need not be 8-byte aligned.
+        raw = tracker._buffer.buffer
+        data = np.frombuffer(raw, dtype=np.float64, count=raw.nbytes // 8)
+        if np.any(data[self.transforms]):
             raise NotImplementedError('Element transformations')
-        pos = len(values)
-        order = 0
-        if kind is xt.Marker:
-            op = 0
-        elif kind is xt.Drift:
-            if el.model not in ('adaptive', 'expanded', 'exact'):
-                raise NotImplementedError(f'Drift model {el.model}')
-            op = 2 if force_exact or el.model == 'exact' else 1
-            values.append(el.length)
-        elif kind is xt.SimpleThinQuadrupole:
-            op = 3
-            values.append(el.knl[1])
-        elif kind is xt.LimitRect:
-            op = 4
-            values.extend((el.min_x, el.max_x, el.min_y, el.max_y))
-        elif kind is xt.LimitEllipse:
-            op = 5
-            values.extend((el.a_squ, el.b_squ, el.a_b_squ))
-        elif kind is xt.Multipole:
-            order = int(el.order)
-            knl, ksl = el.knl, el.ksl
-            if (el.isthick or el.length or el.hxl or el.radiation_flag
-                    or el.delta_taper or np.any(el.knl_rel) or np.any(el.ksl_rel)
-                    or order < 0 or order >= min(len(knl), len(ksl))):
-                raise NotImplementedError('Unsupported Multipole settings')
-            op = 6 if np.any(knl[:order+1]) or np.any(ksl[:order+1]) else 0
-            inv = float(el.inv_factorial_order)
-            for j in range(order, -1, -1):
-                values.extend((knl[j], ksl[j], inv))
-                inv *= j
-        ops.extend((op, pos, order))
-    return np.asarray(ops, dtype=np.int64), np.asarray(values, dtype=np.float64)
+        models = data.view(np.int64)[self.models]
+        if np.any((models < 0) | (models > 2)):
+            raise NotImplementedError('Unsupported drift model')
+        ops[self.drift_slots] = 2 if force_exact else models
+        values = np.empty(1 + len(self.fields), dtype=np.float64)
+        values[0] = 0. if limit is None else float(limit)
+        values[1:] = data[self.fields]
+
+        # Variable-length fields and order may change between calls.
+        if self.multipoles:
+            extra = []
+            for j in self.multipoles:
+                el = tracker._tracker_data_base.elements[j]
+                _validate(el)
+                order = int(el.order)
+                knl, ksl = el.knl[:order+1], el.ksl[:order+1]
+                if not (np.any(knl) or np.any(ksl)):
+                    ops[3 + 3*j] = _IDS[xt.Marker]
+                    continue
+                ops[4 + 3*j] = len(values) + len(extra)
+                ops[5 + 3*j] = order
+                extra.append(el.inv_factorial_order)
+                extra.extend(knl)
+                extra.extend(ksl)
+            values = np.concatenate((values, np.asarray(extra, dtype=np.float64)))
+        return ops, values
 
 
-_BODY = r"""
-    xo_real xx = x[i], yy = y[i], u = px[i], v = py[i];
-    xo_real ss = s[i], zz = zeta[i], energy = cumulative_radiated_energy[i];
-    xo_int st = state[i], ae = at_element[i], at = at_turn[i];
-    const xo_real inv_rvv = XO_DIV(XO_ONE, rvv[i]);
-    const xo_real d = XO_ADD(XO_ONE, delta[i]);
-    const xo_real q = chi[i], rp = rpp[i];
-    const xo_real lim = values[0];
-    for (xo_int t = 0; t < ops[0] && st > 0; ++t) {
-        for (xo_int j = 0; j < ops[1]; ++j) {
-            const xo_int op = ops[3 + 3*j];
-            xo_int k = ops[4 + 3*j];
-            if (op == 1 || op == 2) {
-                const xo_real len = values[k];
-                xo_real xp, yp, dz;
-                if (op == 1) {
-                    xp = XO_MUL(u, rp);
-                    yp = XO_MUL(v, rp);
-                    const xo_real r2 = XO_ADD(XO_MUL(xp, xp), XO_MUL(yp, yp));
-                    dz = XO_SUB(XO_ONE, XO_MUL(inv_rvv, XO_ADD(
-                                XO_ONE, XO_DIV(r2, XO_TWO))));
-                    zz = XO_ADD(zz, XO_MUL(len, dz));
-                } else {
-                    const xo_real pz2 = XO_SUB(XO_SUB(XO_MUL(d, d),
-                                               XO_MUL(u, u)), XO_MUL(v, v));
-                    const xo_real inv = XO_DIV(XO_ONE, XO_SQRT(pz2));
-                    xp = XO_MUL(u, inv);
-                    yp = XO_MUL(v, inv);
-                    dz = XO_SUB(XO_ONE, XO_MUL(XO_MUL(inv_rvv, d), inv));
-                    zz = XO_ADD(zz, XO_MUL(dz, len));
-                }
-                xx = XO_ADD(xx, XO_MUL(xp, len));
-                yy = XO_ADD(yy, XO_MUL(yp, len));
-                ss = XO_ADD(ss, len);
-                if (ops[2] && !(XO_LE(XO_NEG(lim), xx) && XO_LE(xx, lim)
-                             && XO_LE(XO_NEG(lim), yy) && XO_LE(yy, lim))) st = -1;
-            } else if (op == 3) {
-                u = XO_ADD(u, XO_MUL(XO_MUL(XO_NEG(q), values[k]), xx));
-                v = XO_ADD(v, XO_MUL(XO_MUL(q, values[k]), yy));
-            } else if (op == 4) {
-                if (!(XO_LE(values[k], xx) && XO_LE(xx, values[k+1])
-                   && XO_LE(values[k+2], yy) && XO_LE(yy, values[k+3]))) st = 0;
-            } else if (op == 5) {
-                const xo_real a = XO_MUL(XO_MUL(xx, xx), values[k+1]);
-                const xo_real b = XO_MUL(XO_MUL(yy, yy), values[k]);
-                if (!XO_LE(XO_ADD(a, b), values[k+2])) st = 0;
-            } else if (op == 6) {
-                xo_real re = XO_MUL(XO_MUL(q, values[k]), values[k+2]);
-                xo_real im = XO_MUL(XO_MUL(q, values[k+1]), values[k+2]);
-                for (xo_int h = ops[5 + 3*j]; h > 0; --h) {
-                    const xo_real zr = XO_SUB(XO_MUL(re, xx), XO_MUL(im, yy));
-                    const xo_real zi = XO_ADD(XO_MUL(re, yy), XO_MUL(im, xx));
-                    k += 3;
-                    re = XO_ADD(XO_MUL(XO_MUL(q, values[k]), values[k+2]), zr);
-                    im = XO_ADD(XO_MUL(XO_MUL(q, values[k+1]), values[k+2]), zi);
-                }
-                u = XO_ADD(u, XO_NEG(re));
-                v = XO_ADD(v, im);
-            }
-            if (st <= 0) break;
-            ++ae;
-        }
-        if (st > 0) {
-            ++at;
-            ae = 0;
-            ss = XO_ZERO;
-            energy = XO_ZERO;
-            zz = XO_ADD(zz, XO_ZERO);
-        }
-    }
-    x[i] = xx; y[i] = yy; px[i] = u; py[i] = v;
-    s[i] = ss; zeta[i] = zz; cumulative_radiated_energy[i] = energy;
-    state[i] = st; at_element[i] = ae; at_turn[i] = at;
-"""
+def _encode(tracker, turns):
+    if not hasattr(tracker, '_metal_layout'):
+        tracker._metal_layout = _MetalLayout(tracker)
+    return tracker._metal_layout.read(tracker, turns)
+
+
+def _preamble():
+    # Compile the very same *_track_local_particle routines as the CPU tracker.
+    source = [
+        '#define XTRACK_METAL_MAP',
+        '#include "xtrack/headers/track.h"',
+        'typedef struct { XO_GLOBAL const xt_real* data; xo_int extra; } XtMetalElement;',
+        '#define DriftData_get_model(el) ((el).extra)',
+        f'#define XT_METAL_DRIFT {_IDS[xt.Drift]}',
+    ]
+    cases = []
+    for cls, fields in _FIELDS.items():
+        name = cls.__name__
+        source.append(f'typedef XtMetalElement {name}Data;')
+        cases.append(f'case {_IDS[cls]}: {name}_track_local_particle(el, p); break;')
+        if cls is xt.Multipole:
+            continue  # The thin kick uses the arrays directly.
+        for index, field in enumerate(fields):
+            getter = f'{name}Data_get_{field}'
+            if field == 'knl':
+                source.append(f'#define {getter}(el, j) ((el).data[{index} + (j)])')
+            else:
+                source.append(f'#define {getter}(el) ((el).data[{index}])')
+    source.append('#define XT_METAL_CASES ' + ' '.join(cases))
+    source.append('#include "xtrack/headers/metal/track_line.h"')
+    return '\n'.join(source) + '\n'
+
+
+def compile_kernel(ctx):
+    name = '_xtrack_metal_turns'
+    if name in ctx.kernels:
+        return ctx.kernels[name]
+    args = [xo.Arg(xo.Float64, name=k, pointer=True, const=k in _FLOAT_READ)
+            for k in _FLOAT_WRITE + _FLOAT_READ]
+    args += [xo.Arg(xo.Int64, name=k, pointer=True) for k in _INT_WRITE]
+    args += [xo.Arg(xo.Int64, name='ops', pointer=True, const=True),
+             xo.Arg(xo.Float64, name='values', pointer=True, const=True)]
+    # Metal works on thread-local coordinates for a whole turn sequence.
+    # CPU uses the same LocalParticle API over a block of NumPy arrays.
+    fields = _FLOAT_WRITE + _FLOAT_READ + _INT_WRITE
+    loads = '\n'.join(f'{"xo_int" if k in _INT_WRITE else "xo_real"} local_{k} = {k}[i];'
+                      for k in fields)
+    stores = '\n'.join(f'{k}[i] = local_{k};' for k in _FLOAT_WRITE + _INT_WRITE)
+    local = ', '.join(f'&local_{k}' for k in fields)
+    return ctx.add_metal_kernel(
+        name, args=args, shared=('ops', 'values'), cpu_block_size=256,
+        preamble=_preamble(), include_dirs=[Path(__file__).resolve().parents[1]],
+        body=f"""
+        #ifdef XO_CONTEXT_METAL
+            {loads}
+            LocalParticle part = {{0, 1, 0, 0, {local}}};
+        #else
+            LocalParticle part = {{i, xo_end, i, 0, {', '.join(fields)}}};
+        #endif
+            xt_track_block(&part, ops, values);
+        #ifdef XO_CONTEXT_METAL
+            {stores}
+        #endif
+        """)
 
 
 def _compact(particles, n):
@@ -188,16 +239,9 @@ def try_track(tracker, particles, *, turns, full_turns, monitor, track_flags):
         ctx.record_cpu_fallback(str(exc))
         return False
 
-    name = '_xtrack_metal_turns'
-    if name not in ctx.kernels:
-        args = [xo.Arg(xo.Float64, name=k, pointer=True, const=k in _FLOAT_READ)
-                for k in _FLOAT_WRITE + _FLOAT_READ]
-        args += [xo.Arg(xo.Int64, name=k, pointer=True) for k in _INT_WRITE]
-        args += [xo.Arg(xo.Int64, name='ops', pointer=True, const=True),
-                 xo.Arg(xo.Float64, name='values', pointer=True, const=True)]
-        ctx.add_metal_kernel(name, args=args, body=_BODY, shared=('ops', 'values'))
+    kernel = compile_kernel(ctx)
     arrays = {k: np.asarray(getattr(particles, k))[:n]
               for k in _FLOAT_WRITE + _FLOAT_READ + _INT_WRITE}
-    ctx.kernels[name](**arrays, ops=ops, values=values)
+    kernel(**arrays, ops=ops, values=values)
     _compact(particles, n)
     return True

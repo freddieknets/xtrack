@@ -7,13 +7,15 @@
 #define XTRACK_TRACK_DRIFT_H
 
 
+#include "xtrack/headers/track.h"
+
 GPUFUN
-void Drift_single_particle_expanded(LocalParticle* part, double length){
+void Drift_single_particle_expanded(XT_THREAD LocalParticle* part, xt_real length){
     xt_float_or_tpsa const rpp    = LocalParticle_get_rpp(part);
-    xt_float_or_tpsa const rv0v    = 1./LocalParticle_get_rvv(part);
+    xt_float_or_tpsa const rv0v    = XT_ONE / LocalParticle_get_rvv(part);
     xt_float_or_tpsa const xp     = LocalParticle_get_px(part) * rpp;
     xt_float_or_tpsa const yp     = LocalParticle_get_py(part) * rpp;
-    xt_float_or_tpsa const dzeta  = 1 - rv0v * ( 1. + ( xp*xp + yp*yp ) / 2. );
+    xt_float_or_tpsa const dzeta  = XT_ONE - rv0v * ( XT_ONE + ( xp*xp + yp*yp ) / XT_TWO );
 
     LocalParticle_add_to_x(part, xp * length );
     LocalParticle_add_to_y(part, yp * length );
@@ -23,15 +25,15 @@ void Drift_single_particle_expanded(LocalParticle* part, double length){
 
 
 GPUFUN
-void Drift_single_particle_exact(LocalParticle* part, double length){
+void Drift_single_particle_exact(XT_THREAD LocalParticle* part, xt_real length){
     xt_float_or_tpsa const px = LocalParticle_get_px(part);
     xt_float_or_tpsa const py = LocalParticle_get_py(part);
-    xt_float_or_tpsa const rv0v    = 1./LocalParticle_get_rvv(part);
-    xt_float_or_tpsa const one_plus_delta = 1. + LocalParticle_get_delta(part);
+    xt_float_or_tpsa const rv0v    = XT_ONE / LocalParticle_get_rvv(part);
+    xt_float_or_tpsa const one_plus_delta = XT_ONE + LocalParticle_get_delta(part);
 
-    xt_float_or_tpsa const one_over_pz = 1./sqrt(one_plus_delta*one_plus_delta
+    xt_float_or_tpsa const one_over_pz = XT_ONE / XT_SQRT(one_plus_delta*one_plus_delta
                                        - px * px - py * py);
-    xt_float_or_tpsa const dzeta = 1 - rv0v * one_plus_delta * one_over_pz;
+    xt_float_or_tpsa const dzeta = XT_ONE - rv0v * one_plus_delta * one_over_pz;
 
     LocalParticle_add_to_x(part, px * one_over_pz * length);
     LocalParticle_add_to_y(part, py * one_over_pz * length);
@@ -41,7 +43,7 @@ void Drift_single_particle_exact(LocalParticle* part, double length){
 
 
 GPUFUN
-void Drift_single_particle(LocalParticle* part, double length){
+void Drift_single_particle(XT_THREAD LocalParticle* part, xt_real length){
     #ifndef XTRACK_USE_EXACT_DRIFTS
         Drift_single_particle_expanded(part, length);
     #else

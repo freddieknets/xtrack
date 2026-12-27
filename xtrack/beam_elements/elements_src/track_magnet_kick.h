@@ -9,13 +9,13 @@
 
 GPUFUN
 void kick_simple_single_particle(
-    LocalParticle* part,
+    XT_THREAD LocalParticle* part,
     int64_t order,
-    double inv_factorial,
-    const xt_float_or_tpsa* knl,
-    const xt_float_or_tpsa* ksl,
+    xt_real inv_factorial,
+    XT_COEFF const xt_float_or_tpsa* knl,
+    XT_COEFF const xt_float_or_tpsa* ksl,
     xt_float_or_tpsa_arg factor,
-    double kick_weight
+    xt_real kick_weight
 );
 
 
@@ -78,24 +78,26 @@ GPUFUN
 void kick_simple_single_coordinates(
     xt_float_or_tpsa_arg x,
     xt_float_or_tpsa_arg y,
-    double const chi,
+    xt_real const chi,
     int64_t order,
-    double inv_factorial,
-    const xt_float_or_tpsa* knl,
-    const xt_float_or_tpsa* ksl,
+    xt_real inv_factorial,
+    XT_COEFF const xt_float_or_tpsa* knl,
+    XT_COEFF const xt_float_or_tpsa* ksl,
     xt_float_or_tpsa_arg factor,
-    double kick_weight,
-    xt_float_or_tpsa *dpx,
-    xt_float_or_tpsa *dpy
+    xt_real kick_weight,
+    XT_THREAD xt_float_or_tpsa *dpx,
+    XT_THREAD xt_float_or_tpsa *dpy
 ) {
 
+#ifndef XTRACK_METAL_MAP
     // Return if null knl/ksl pointers
     if (knl == NULL || ksl == NULL) {
-        *dpx = 0.;
-        *dpy = 0.;
+        *dpx = XT_ZERO;
+        *dpy = XT_ZERO;
         return;
     }
 
+#endif
     int64_t index = order;
 
     xt_float_or_tpsa dpx_mul = chi * knl[index] * factor * inv_factorial;
@@ -106,7 +108,7 @@ void kick_simple_single_coordinates(
         xt_float_or_tpsa const zre = dpx_mul * x - dpy_mul * y;
         xt_float_or_tpsa const zim = dpx_mul * y + dpy_mul * x;
 
-        inv_factorial *= index;
+        inv_factorial = inv_factorial * XT_FROM_INDEX(index);
         index -= 1;
 
         xt_float_or_tpsa this_knl = chi * knl[index] * factor;
@@ -125,19 +127,19 @@ void kick_simple_single_coordinates(
 
 GPUFUN
 void kick_simple_single_particle(
-    LocalParticle* part,
+    XT_THREAD LocalParticle* part,
     int64_t order,
-    double inv_factorial,
-    const xt_float_or_tpsa* knl,
-    const xt_float_or_tpsa* ksl,
+    xt_real inv_factorial,
+    XT_COEFF const xt_float_or_tpsa* knl,
+    XT_COEFF const xt_float_or_tpsa* ksl,
     xt_float_or_tpsa_arg factor,
-    double kick_weight
+    xt_real kick_weight
 ) {
-    double const chi = LocalParticle_get_chi(part);
+    xt_real const chi = LocalParticle_get_chi(part);
     xt_float_or_tpsa const x = LocalParticle_get_x(part);
     xt_float_or_tpsa const y = LocalParticle_get_y(part);
 
-    xt_float_or_tpsa dpx = 0.0, dpy = 0.0;
+    xt_float_or_tpsa dpx = XT_ZERO, dpy = XT_ZERO;
 
     kick_simple_single_coordinates(
         x,
