@@ -8,10 +8,12 @@
 
 #ifdef XTRACK_METAL_MAP
 #include "xtrack/headers/metal/track.h"
+#define XT_CONST(x) XO_CONST(x)
 #else
 
 // Scalar element parameters stay double even for TPSA tracking.
 typedef double xt_real;
+#define XT_CONST(x) ((double)(x))
 #define XT_THREAD
 #define XT_COEFF
 

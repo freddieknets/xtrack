@@ -34,8 +34,13 @@ particle through the line. Both use the same element expressions.
   including the scalar parameters in TPSA builds. Metal uses Xobjects'
   software binary64 type with overloaded arithmetic and comparisons.
 - Use integers directly, as in `1 + delta`, `x / 2`, and `1 / sqrt(x)`.
-  Expressions such as `1 / 2` still use integer division. Pass non-integral
-  constants as binary64 parameters to avoid rounding to binary32 in Metal.
+  Expressions such as `1 / 2` still use integer division.
+- For a fixed decimal, write `xt_real a = XT_CONST(0.1);` or
+  `XT_CONST(-2.5e-6) * x`. Wrap only the unsuffixed decimal literal.
+  On Metal, Xobjects converts it directly to binary64 during preprocessing.
+  Other contexts use the ordinary C literal cast to double. This also keeps
+  scalar constants scalar in TPSA expressions. Keep adjustable parameters
+  in the element data so changing them does not require recompilation.
   Check new transcendental calls against the reference
   tracker separately. Both halves of a Metal map share the same algorithms,
   which can round differently from the host maths library.

@@ -151,3 +151,24 @@ def test_metal_layout_updates_and_block_tail(threads):
     line.track(p)
     np.testing.assert_array_equal(p.state, 0)
     assert p._num_active_particles == 0
+
+
+def test_metal_decimal_constant(tmp_path):
+    path = os.environ.get('XOBJECTS_VF64_PATH')
+    ctx = xo.ContextMetal(omp_num_threads=0, gpu_fraction=1 if path else 0,
+                          vf64_path=path)
+    (tmp_path / 'constant.h').write_text("""
+        #define SCALE 0.1
+        GPUFUN xt_real scale(xt_real x) { return x * XT_CONST(SCALE); }
+    """)
+    from xtrack._metal import _preamble
+    from pathlib import Path
+    kernel = ctx.add_metal_kernel(
+        'scale_test', args=[xo.Arg(xo.Float64, pointer=True, name='x')],
+        preamble=_preamble() + '#include "constant.h"\n',
+        include_dirs=[tmp_path, Path(xt.__file__).resolve().parents[1]],
+        body='x[i] = scale(x[i]);')
+    assert 'xo_value(0x3fb999999999999aul)' in kernel.metal_source
+    x = np.array([1., -1.])
+    kernel(x=x)
+    np.testing.assert_array_equal(x, [0.1, -0.1])
