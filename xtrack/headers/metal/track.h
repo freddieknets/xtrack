@@ -14,10 +14,6 @@ typedef xo_real xt_float_or_tpsa;
 typedef const xo_real xt_float_or_tpsa_arg;
 #define XT_THREAD XO_THREAD
 #define XT_COEFF XO_GLOBAL
-#define XT_ZERO XO_ZERO
-#define XT_ONE XO_ONE
-#define XT_TWO XO_TWO
-#define XT_FROM_INDEX xo_from_index
 
 // Only the forward, flag-free path is accepted by the host.
 #define LocalParticle_check_track_flag(p, flag) 0

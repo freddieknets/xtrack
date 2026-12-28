@@ -7,6 +7,23 @@
 #define XTRACK_MULTIPOLE_H
 
 #include "xtrack/headers/track.h"
+#ifdef XTRACK_METAL_MAP
+#include "xtrack/beam_elements/elements_src/track_magnet_kick.h"
+
+// The map only accepts a thin, untapered kick with absolute strengths.
+// The host has already checked these conditions and skipped empty kicks.
+GPUFUN
+void Multipole_track_local_particle(MultipoleData el, XT_THREAD LocalParticle* part0) {
+    const int64_t order = MultipoleData_get_order(el);
+    const xt_real inv_factorial = MultipoleData_get_inv_factorial_order(el);
+    XT_COEFF const xt_real* knl = MultipoleData_getp1_knl(el, 0);
+    XT_COEFF const xt_real* ksl = MultipoleData_getp1_ksl(el, 0);
+
+    START_PER_PARTICLE_BLOCK(part0, part);
+        kick_simple_single_particle(part, order, inv_factorial, knl, ksl, 1, 1);
+    END_PER_PARTICLE_BLOCK;
+}
+#else
 #include "xtrack/headers/factorial.h"
 #include "xtrack/beam_elements/elements_src/track_magnet.h"
 #include "xtrack/beam_elements/elements_src/edge_load.h"
@@ -61,4 +78,6 @@ void Multipole_prepare_magnet(
     MagnetPlan_prepare(plan, &magnet, part0);
 }
 
-#endif
+#endif // XTRACK_METAL_MAP
+
+#endif // XTRACK_MULTIPOLE_H

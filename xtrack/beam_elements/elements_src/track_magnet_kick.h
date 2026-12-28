@@ -7,18 +7,8 @@
 
 #include "xtrack/headers/track.h"
 
-GPUFUN
-void kick_simple_single_particle(
-    XT_THREAD LocalParticle* part,
-    int64_t order,
-    xt_real inv_factorial,
-    XT_COEFF const xt_float_or_tpsa* knl,
-    XT_COEFF const xt_float_or_tpsa* ksl,
-    xt_float_or_tpsa_arg factor,
-    xt_real kick_weight
-);
-
-
+#ifndef XTRACK_METAL_MAP
+// Path corrections and the full magnet strength checks need the full tracker.
 GPUFUN
 void track_magnet_kick_path_correction_single_particle_h0(
     LocalParticle* part, double length
@@ -74,6 +64,8 @@ uint8_t kick_is_inactive(
     return 1;
 }
 
+#endif // !XTRACK_METAL_MAP
+
 GPUFUN
 void kick_simple_single_coordinates(
     xt_float_or_tpsa_arg x,
@@ -92,8 +84,8 @@ void kick_simple_single_coordinates(
 #ifndef XTRACK_METAL_MAP
     // Return if null knl/ksl pointers
     if (knl == NULL || ksl == NULL) {
-        *dpx = XT_ZERO;
-        *dpy = XT_ZERO;
+        *dpx = 0;
+        *dpy = 0;
         return;
     }
 
@@ -108,7 +100,7 @@ void kick_simple_single_coordinates(
         xt_float_or_tpsa const zre = dpx_mul * x - dpy_mul * y;
         xt_float_or_tpsa const zim = dpx_mul * y + dpy_mul * x;
 
-        inv_factorial = inv_factorial * XT_FROM_INDEX(index);
+        inv_factorial *= index;
         index -= 1;
 
         xt_float_or_tpsa this_knl = chi * knl[index] * factor;
@@ -139,7 +131,7 @@ void kick_simple_single_particle(
     xt_float_or_tpsa const x = LocalParticle_get_x(part);
     xt_float_or_tpsa const y = LocalParticle_get_y(part);
 
-    xt_float_or_tpsa dpx = XT_ZERO, dpy = XT_ZERO;
+    xt_float_or_tpsa dpx = 0, dpy = 0;
 
     kick_simple_single_coordinates(
         x,
@@ -158,7 +150,7 @@ void kick_simple_single_particle(
     LocalParticle_add_to_py(part, dpy);
 }
 
-#ifndef XTRACK_TPSA_TRACK
+#if !defined(XTRACK_TPSA_TRACK) && !defined(XTRACK_METAL_MAP)
 // Radiation/field helper: emits physical fields to double* outputs, so it cannot be a
 // Taylor map. This is unreachable in TPSA tracking (only called from WITH_RADIATION, which is
 // excluded through a macro by XTRACK_MULTIPOLE_NO_SYNRAD); excluded from TPSA tracking so the
@@ -248,6 +240,6 @@ void evaluate_field_from_strengths(
     *By_T = -dpx * brho_0 / length - 0.5 * dks_ds * brho_0 * (y - y0_solenoid); // [T]
     *Bz_T = ks * brho_0; // [T]
 }
-#endif // XTRACK_TPSA_TRACK (evaluate_field_from_strengths)
+#endif // evaluate_field_from_strengths
 
 #endif

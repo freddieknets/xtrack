@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import os
+import re
 
 import numpy as np
 import pytest
@@ -45,6 +46,19 @@ def _check_match(p, q):
         a = np.asarray(getattr(p, name))[idx]
         b = np.asarray(getattr(q, name))[jdx]
         np.testing.assert_array_equal(a.view('u1'), b.view('u1'), err_msg=name)
+
+
+def test_metal_header_dependencies():
+    # The CPU compiler accepts double and may only warn about duplicate
+    # typedefs. Inspect the preprocessed device source even on CPU-only CI.
+    from xtrack._metal import compile_kernel
+
+    ctx = xo.ContextMetal(omp_num_threads=0, gpu_fraction=0)
+    source = compile_kernel(ctx).metal_source
+    assert not re.search(r'\bdouble\b', source)
+    assert 'xt_float_or_tpsa_get_double' not in source
+    assert 'evaluate_field_from_strengths' not in source
+    assert 'kick_simple_single_particle' in source
 
 
 @allow_kernel_compilation

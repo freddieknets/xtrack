@@ -151,18 +151,29 @@ def _preamble():
         f'#define XT_METAL_DRIFT {_IDS[xt.Drift]}',
     ]
     cases = []
+    headers = []
     for cls, fields in _FIELDS.items():
         name = cls.__name__
+        headers.append(f'#include "xtrack/beam_elements/elements_src/{name.lower()}.h"')
         source.append(f'typedef XtMetalElement {name}Data;')
         cases.append(f'case {_IDS[cls]}: {name}_track_local_particle(el, p); break;')
         if cls is xt.Multipole:
-            continue  # The thin kick uses the arrays directly.
+            # Variable-length layout in _MetalLayout.read: inv_factorial,
+            # then order + 1 normal and order + 1 skew coefficients.
+            source.extend([
+                '#define MultipoleData_get_order(el) ((el).extra)',
+                '#define MultipoleData_get_inv_factorial_order(el) ((el).data[0])',
+                '#define MultipoleData_getp1_knl(el, j) ((el).data + 1 + (j))',
+                '#define MultipoleData_getp1_ksl(el, j) ((el).data + 2 + (el).extra + (j))',
+            ])
+            continue
         for index, field in enumerate(fields):
             getter = f'{name}Data_get_{field}'
             if field == 'knl':
                 source.append(f'#define {getter}(el, j) ((el).data[{index} + (j)])')
             else:
                 source.append(f'#define {getter}(el) ((el).data[{index}])')
+    source.extend(headers)
     source.append('#define XT_METAL_CASES ' + ' '.join(cases))
     source.append('#include "xtrack/headers/metal/track_line.h"')
     return '\n'.join(source) + '\n'

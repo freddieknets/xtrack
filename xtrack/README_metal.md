@@ -9,13 +9,16 @@ particle through the line. Both use the same element expressions.
 
 1. Start with the regular `*_track_local_particle` routine. For a simple
    example see [SimpleThinQuadrupole](beam_elements/elements_src/simplethinquadrupole.h).
-   Use the usual per-particle blocks and `LocalParticle` API. Put any shared
-   physics needed by a subset of an element in a common helper, as in
-   [track_simple_kick.h](beam_elements/elements_src/track_simple_kick.h).
-2. Register the exact class and its fields in `_FIELDS` in [`_metal.py`](_metal.py)
-   and include its header in [`metal/track_line.h`](headers/metal/track_line.h).
-   The registry supplies dispatch cases and scalar getters. For array or
-   integer fields, check the layout and add the corresponding getters.
+   Use the usual per-particle blocks and `LocalParticle` API. For elements
+   that normally use a magnet plan, see the thin branch of
+   [multipole.h](beam_elements/elements_src/multipole.h). It calls the same
+   kick as the full tracker. Guard unsupported helpers and their includes
+   with `#ifndef XTRACK_METAL_MAP` so neither half needs the full tracker.
+2. Register the exact class and its fields in `_FIELDS` in [`_metal.py`](_metal.py).
+   The registry supplies the element include (lower-case class name with
+   suffix `.h`), dispatch case, and scalar getters. Array or integer fields
+   may need additional getters. Keep the line loop independent of individual
+   element implementations.
    Cache field offsets only. Expressions can change the values between calls.
 3. Reject unsupported modes in `_validate` at build time and check mutable
    settings again in `_MetalLayout.read`. Add any new particle fields to
@@ -30,10 +33,10 @@ particle through the line. Both use the same element expressions.
   for ordinary scalar parameters. It aliases `double` for standard contexts,
   including the scalar parameters in TPSA builds. Metal uses Xobjects'
   software binary64 type with overloaded arithmetic and comparisons.
-- Use `XT_ZERO`, `XT_ONE`, `XT_TWO`, `XT_FROM_INDEX` (non-negative integers),
-  and ordinary maths calls such as `sqrt(x)`. Pass other constants as
-  binary64 parameters. Avoid float literals, casts, and implicit conversions
-  on the Metal path. Check new transcendental calls against the reference
+- Use integers directly, as in `1 + delta`, `x / 2`, and `1 / sqrt(x)`.
+  Expressions such as `1 / 2` still use integer division. Pass non-integral
+  constants as binary64 parameters to avoid rounding to binary32 in Metal.
+  Check new transcendental calls against the reference
   tracker separately. Both halves of a Metal map share the same algorithms,
   which can round differently from the host maths library.
 - Qualify local pointers with `XT_THREAD` and shared coefficient pointers
